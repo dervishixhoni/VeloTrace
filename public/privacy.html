@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>VeloTrace Privacy Policy</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #fafaf9;
+        --ink: #1c1917;
+        --muted: #57534e;
+        --rule: #e7e5e4;
+        --link: #0f766e;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #1c1917;
+          --ink: #f5f5f4;
+          --muted: #a8a29e;
+          --rule: #44403c;
+          --link: #5eead4;
+        }
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 16px/1.6 system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      main {
+        max-width: 42rem;
+        margin: 0 auto;
+        padding: 2.5rem 1rem 4rem;
+      }
+      h1 {
+        font-size: 1.75rem;
+        margin: 0 0 0.25rem;
+      }
+      h2 {
+        font-size: 1.1rem;
+        margin: 2rem 0 0.5rem;
+        padding-top: 1rem;
+        border-top: 1px solid var(--rule);
+      }
+      p,
+      li {
+        color: var(--muted);
+      }
+      ul {
+        padding-left: 1.25rem;
+      }
+      a {
+        color: var(--link);
+      }
+      .updated {
+        margin-top: 0;
+        font-size: 0.875rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>VeloTrace Privacy Policy</h1>
+      <p class="updated">Last updated: 11 December 2026</p>
+
+      <p>
+        VeloTrace is a private route builder that turns waypoints and Google
+        Maps links into GPX tracks with elevation profiles. Access is limited
+        to invited Google accounts. This page explains what data the app uses
+        and where it goes.
+      </p>
+
+      <h2>Signing in</h2>
+      <p>
+        Access to VeloTrace is controlled by Google Cloud Identity-Aware Proxy.
+        When you sign in, Google confirms your email address to the app so it
+        can check that your account is allowed in. VeloTrace does not keep a
+        user database.
+      </p>
+
+      <h2>Google Drive</h2>
+      <ul>
+        <li>
+          If you connect Google Drive, VeloTrace asks only for the
+          <code>drive.file</code> permission. It can see, create, change and
+          delete only the files it creates itself, which it keeps in a
+          “VeloTrace Routes” folder (a <code>.gpx</code> track and a
+          <code>.json</code> route file per saved route). It cannot see any
+          other files in your Drive.
+        </li>
+        <li>
+          To keep Drive connected, the server stores a Google refresh token
+          and your email address in an encrypted, HttpOnly cookie in your
+          browser for up to 180 days. It is not stored anywhere else.
+          Signing out of Drive in the app deletes the cookie. You can revoke
+          access for every browser at
+          <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.
+        </li>
+      </ul>
+
+      <h2>Maps, routes and elevation</h2>
+      <ul>
+        <li>
+          Map display, place search, routing and elevation lookups are sent to
+          Google Maps Platform, which handles them under the
+          <a href="https://policies.google.com/privacy">Google Privacy Policy</a>.
+        </li>
+        <li>
+          When Google elevation data is unavailable, the server sends route
+          coordinates (not your identity) to Open-Meteo (Copernicus DEM),
+          Open-Elevation or OpenTopoData. Recent coordinate-to-elevation
+          results are cached in server memory and are lost when the server
+          restarts.
+        </li>
+        <li>
+          When you import a Google Maps link, the server fetches that link from
+          Google to resolve shortened URLs.
+        </li>
+      </ul>
+
+      <h2>Data kept in your browser</h2>
+      <p>
+        Routes saved before Drive sync was added may remain in your browser’s
+        local storage until you delete them in the app.
+      </p>
+
+      <h2>Hosting and logs</h2>
+      <p>
+        VeloTrace runs on Google Cloud Run. Google Cloud records standard
+        request logs (such as time, URL and IP address) for operating and
+        securing the service.
+      </p>
+
+      <h2>What VeloTrace does not do</h2>
+      <p>
+        No advertising, no analytics or tracking scripts, and no selling or
+        sharing of your data with anyone beyond the services named above.
+      </p>
+
+      <h2>Contact</h2>
+      <p>
+        Questions or deletion requests:
+        <a href="mailto:xhoni.dervishi.09@gmail.com">xhoni.dervishi.09@gmail.com</a>
+      </p>
+    </main>
+  </body>
+</html>
