@@ -75,6 +75,34 @@
   background: var(--color-topo-muted);
 }
 
+/* Medium-thickness horizontal scrollbar for scrollable mobile elevation profile */
+.topo-scroll-x {
+  scrollbar-width: auto;
+  scrollbar-color: var(--color-topo-muted) transparent;
+}
+
+.topo-scroll-x::-webkit-scrollbar {
+  height: 10px;
+}
+
+.topo-scroll-x::-webkit-scrollbar-track {
+  background: color-mix(in srgb, var(--color-topo-border) 50%, transparent);
+  border-radius: 9999px;
+}
+
+.topo-scroll-x::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-topo-muted) 75%, transparent);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.topo-scroll-x::-webkit-scrollbar-thumb:hover {
+  background: var(--color-topo-ink);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
 /* Official Google Sign-In Material Button adapted for light/dark system theme */
 .gsi-material-button {
   -moz-user-select: none;

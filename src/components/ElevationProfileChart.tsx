@@ -27,6 +27,10 @@ interface ElevationProfileChartProps {
   variant?: 'docked' | 'sheet';
 }
 
+const Y_AXIS_WIDTH = 54;
+const MOBILE_SCROLL_POINT_THRESHOLD = 65;
+const MOBILE_PX_PER_POINT = 6;
+
 export function ElevationProfileChart({
   trackPoints,
   summary,
@@ -41,17 +45,18 @@ export function ElevationProfileChart({
   variant = 'docked',
 }: ElevationProfileChartProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const chartBoxRef = useRef<HTMLDivElement | null>(null);
-  const [svgSize, setSvgSize] = useState({ width: 1000, height: 174 });
+  const scrollAreaRef = useRef<HTMLDivElement | null>(null);
+  const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
+  const [viewportSize, setViewportSize] = useState({ width: 920, height: 174 });
 
   useEffect(() => {
-    const el = chartBoxRef.current;
+    const el = scrollAreaRef.current;
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
-      const width = Math.max(280, Math.round(rect.width));
+      const width = Math.max(220, Math.round(rect.width));
       const height = Math.max(120, Math.round(rect.height));
-      setSvgSize((prev) =>
+      setViewportSize((prev) =>
         prev.width === width && prev.height === height
           ? prev
           : { width, height }
@@ -63,10 +68,23 @@ export function ElevationProfileChart({
     return () => observer.disconnect();
   }, []);
 
-  const chartWidth = svgSize.width;
-  const chartHeight = svgSize.height;
-  const padLeft = 56;
-  const padRight = 18;
+  const isScrollable =
+    variant === 'sheet' &&
+    trackPoints.length > MOBILE_SCROLL_POINT_THRESHOLD &&
+    trackPoints.length * MOBILE_PX_PER_POINT > viewportSize.width;
+
+  const chartWidth = isScrollable
+    ? Math.max(
+        viewportSize.width,
+        Math.round(trackPoints.length * MOBILE_PX_PER_POINT)
+      )
+    : viewportSize.width;
+  const chartHeight = isScrollable
+    ? Math.max(110, viewportSize.height - 14)
+    : viewportSize.height;
+
+  const padLeft = 10;
+  const padRight = 22;
   const padTop = 14;
   const padBottom = 24;
 
@@ -157,17 +175,20 @@ export function ElevationProfileChart({
       }
     }
 
-    const yTicks = [0, 0.5, 1].map((ratio) => {
+    const yTickRatios = variant === 'sheet' ? [0, 0.33, 0.67, 1] : [0, 0.5, 1];
+    const yTicks = yTickRatios.map((ratio) => {
       const ele = paddedMin + ratio * paddedSpan;
       const y = padTop + plotHeight - ratio * plotHeight;
       return { ele, y };
     });
 
-    const xRatios =
-      chartWidth >= 1100
-        ? [0, 1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6, 1]
-        : [0, 0.25, 0.5, 0.75, 1];
-    const xTicks = xRatios.map((ratio) => {
+    const tickCount = isScrollable
+      ? Math.max(5, Math.min(28, Math.round(plotWidth / 95)))
+      : chartWidth >= 1100
+        ? 6
+        : 4;
+    const xTicks = Array.from({ length: tickCount + 1 }, (_, i) => {
+      const ratio = i / tickCount;
       const dist = ratio * totalDist;
       const x = padLeft + ratio * plotWidth;
       return { dist, x };
@@ -182,7 +203,15 @@ export function ElevationProfileChart({
       yTicks,
       xTicks,
     };
-  }, [trackPoints, plotWidth, plotHeight, chartWidth, elevationSmoothing]);
+  }, [
+    trackPoints,
+    plotWidth,
+    plotHeight,
+    chartWidth,
+    elevationSmoothing,
+    isScrollable,
+    variant,
+  ]);
 
   const updatePointFromClientX = (clientX: number) => {
     if (!svgRef.current || !chartModel) return;
@@ -223,12 +252,12 @@ export function ElevationProfileChart({
       aria-label="Route elevation profile"
       className={
         variant === 'sheet'
-          ? 'h-[260px] bg-topo-surface flex flex-col select-none'
+          ? 'flex-1 min-h-0 bg-topo-surface flex flex-col select-none'
           : 'h-[224px] shrink-0 bg-topo-surface border-t border-topo-border flex flex-col select-none'
       }
     >
       {/* Top metric summary strip */}
-      <div className="px-4 py-2 border-b border-topo-border/80 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="px-4 py-2 border-b border-topo-border/80 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
         {summary && trackPoints.length > 0 ? (
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-topo-ink font-mono tabular-nums">
             <span className="font-semibold">
@@ -338,8 +367,8 @@ export function ElevationProfileChart({
         </div>
       </div>
 
-      {/* Chart body */}
-      <div className="relative flex-1 min-h-0 px-2 py-1">
+      {/* Chart body with pinned Y-axis and horizontally scrollable plot */}
+      <div className="relative flex-1 min-h-0 px-2 py-1.5 flex">
         {isLoading && (
           <div className="absolute inset-0 z-10 bg-topo-surface/85 backdrop-blur-[1px] flex items-center justify-center">
             <div className="w-[94%] h-[78%] rounded bg-topo-canvas border border-topo-border animate-pulse flex items-center justify-center text-xs text-topo-muted font-medium">
@@ -350,24 +379,75 @@ export function ElevationProfileChart({
           </div>
         )}
 
-        <div ref={chartBoxRef} className="w-full h-full">
+        {chartModel && (
+          <svg
+            width={Y_AXIS_WIDTH}
+            height={chartHeight}
+            viewBox={`0 0 ${Y_AXIS_WIDTH} ${chartHeight}`}
+            style={{ width: `${Y_AXIS_WIDTH}px`, height: `${chartHeight}px` }}
+            className="shrink-0 block select-none"
+            aria-hidden="true"
+          >
+            {chartModel.yTicks.map((tick, idx) => (
+              <text
+                key={idx}
+                x={Y_AXIS_WIDTH - 6}
+                y={tick.y + 4}
+                textAnchor="end"
+                fill="var(--color-topo-muted)"
+                className="text-[11px] font-mono"
+              >
+                {formatElevation(tick.ele, unitSystem)}
+              </text>
+            ))}
+          </svg>
+        )}
+
+        <div
+          ref={scrollAreaRef}
+          className={`flex-1 min-w-0 h-full ${
+            isScrollable
+              ? 'overflow-x-auto overflow-y-hidden topo-scroll-x overscroll-x-contain'
+              : 'overflow-hidden'
+          }`}
+        >
           {chartModel ? (
             <svg
               ref={svgRef}
+              width={chartWidth}
+              height={chartHeight}
               viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-              className="w-full h-full cursor-crosshair overflow-visible block touch-none"
+              style={{ width: `${chartWidth}px`, height: `${chartHeight}px` }}
+              className={`block cursor-crosshair overflow-visible ${
+                isScrollable ? 'touch-pan-x' : 'touch-none'
+              }`}
               onPointerDown={(e) => {
-                if (e.currentTarget.setPointerCapture) {
-                  try {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  } catch {
-                    // ignore unsupported pointer capture
+                pointerDownRef.current = { x: e.clientX, y: e.clientY };
+                if (!isScrollable) {
+                  if (e.currentTarget.setPointerCapture) {
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // ignore unsupported pointer capture
+                    }
+                  }
+                  updatePointFromClientX(e.clientX);
+                }
+              }}
+              onPointerMove={(e) => {
+                if (!isScrollable || e.pointerType === 'mouse') {
+                  updatePointFromClientX(e.clientX);
+                }
+              }}
+              onPointerUp={(e) => {
+                if (isScrollable && pointerDownRef.current) {
+                  const dx = e.clientX - pointerDownRef.current.x;
+                  const dy = e.clientY - pointerDownRef.current.y;
+                  if (Math.hypot(dx, dy) < 8) {
+                    updatePointFromClientX(e.clientX);
                   }
                 }
-                updatePointFromClientX(e.clientX);
-              }}
-              onPointerMove={(e) => updatePointFromClientX(e.clientX)}
-              onPointerUp={() => {
+                pointerDownRef.current = null;
                 if (variant === 'docked') {
                   onHoverPoint(null);
                 }
@@ -379,26 +459,16 @@ export function ElevationProfileChart({
               }}
             >
               {chartModel.yTicks.map((tick, idx) => (
-                <g key={idx}>
-                  <line
-                    x1={padLeft}
-                    y1={tick.y}
-                    x2={chartWidth - padRight}
-                    y2={tick.y}
-                    stroke="var(--color-topo-border)"
-                    strokeDasharray="3 3"
-                    strokeWidth={1}
-                  />
-                  <text
-                    x={padLeft - 8}
-                    y={tick.y + 4}
-                    textAnchor="end"
-                    fill="var(--color-topo-muted)"
-                    className="text-[11px] font-mono"
-                  >
-                    {formatElevation(tick.ele, unitSystem)}
-                  </text>
-                </g>
+                <line
+                  key={idx}
+                  x1={padLeft}
+                  y1={tick.y}
+                  x2={chartWidth - padRight}
+                  y2={tick.y}
+                  stroke="var(--color-topo-border)"
+                  strokeDasharray="3 3"
+                  strokeWidth={1}
+                />
               ))}
 
               {selectedClimb &&
@@ -450,7 +520,7 @@ export function ElevationProfileChart({
                 <text
                   key={idx}
                   x={tick.x}
-                  y={chartHeight - 5}
+                  y={padTop + plotHeight + 17}
                   textAnchor={
                     idx === 0
                       ? 'start'

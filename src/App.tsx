@@ -117,6 +117,10 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
   const [activeTab, setActiveTab] = useState<WorkbenchTab>('builder');
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isMobileElevationOpen, setIsMobileElevationOpen] = useState(false);
+  const [sheetDragY, setSheetDragY] = useState(0);
+  const [isDraggingSheet, setIsDraggingSheet] = useState(false);
+  const sheetDragStartYRef = useRef<number | null>(null);
+  const sheetDragStartTimeRef = useRef<number>(0);
 
   const [routeName, setRouteName] = useState('Untitled Cycling Route');
   const [waypoints, setWaypoints] = useState<Waypoint[]>([]);
@@ -282,6 +286,31 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
   useEffect(() => {
     requestUserLocation(false);
   }, [requestUserLocation]);
+
+  useEffect(() => {
+    if (!isMobileElevationOpen) {
+      setSheetDragY(0);
+      setIsDraggingSheet(false);
+      sheetDragStartYRef.current = null;
+      return;
+    }
+
+    const htmlStyle = document.documentElement.style;
+    const bodyStyle = document.body.style;
+    const prevHtmlOverscroll = htmlStyle.overscrollBehaviorY;
+    const prevBodyOverscroll = bodyStyle.overscrollBehaviorY;
+    const prevBodyOverflow = bodyStyle.overflow;
+
+    htmlStyle.overscrollBehaviorY = 'contain';
+    bodyStyle.overscrollBehaviorY = 'contain';
+    bodyStyle.overflow = 'hidden';
+
+    return () => {
+      htmlStyle.overscrollBehaviorY = prevHtmlOverscroll;
+      bodyStyle.overscrollBehaviorY = prevBodyOverscroll;
+      bodyStyle.overflow = prevBodyOverflow;
+    };
+  }, [isMobileElevationOpen]);
 
   const handleAddWaypoint = useCallback((wp: Omit<Waypoint, 'id'>) => {
     setImportedGpx(null);
@@ -979,45 +1008,97 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
       {/* Mobile Slide-Up Interactive Elevation Overlay Sheet */}
       {isMobileElevationOpen && (
         <div
-          className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end"
+          className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end overscroll-y-contain"
           role="dialog"
           aria-modal="true"
           aria-labelledby="mobile-elevation-sheet-title"
         >
           <div
-            className="fixed inset-0 bg-black/55 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-black/55 backdrop-blur-[1px] touch-none"
             onClick={() => {
               setIsMobileElevationOpen(false);
               setHoveredPointIndex(null);
             }}
           />
-          <div className="relative z-10 w-full max-h-[82dvh] bg-topo-surface border-t border-topo-border rounded-t-2xl rounded-b-none shadow-2xl flex flex-col pb-[env(safe-area-inset-bottom)]">
-            <div className="w-10 h-1 bg-topo-border rounded-full mx-auto mt-2.5 mb-1 shrink-0" />
-            <div className="px-4 py-2.5 border-b border-topo-border flex items-center justify-between gap-3 shrink-0">
-              <div className="min-w-0">
-                <h2
-                  id="mobile-elevation-sheet-title"
-                  className="font-display text-sm font-bold text-topo-ink"
-                >
-                  Elevation Profile
-                </h2>
-                <p className="text-[11px] text-topo-muted truncate">
-                  {routeName} · Drag finger across chart to inspect gradient
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
+          <div
+            style={{
+              transform: `translateY(${sheetDragY}px)`,
+            }}
+            className={`relative z-10 w-full h-[76dvh] max-h-[86dvh] bg-topo-surface border-t border-topo-border rounded-t-2xl rounded-b-none shadow-2xl flex flex-col pb-[env(safe-area-inset-bottom)] overscroll-y-contain ${
+              isDraggingSheet ? '' : 'transition-transform duration-200 ease-out'
+            }`}
+          >
+            {/* Interactive Grab Handle & Sheet Header */}
+            <div
+              className="touch-none select-none cursor-grab active:cursor-grabbing shrink-0"
+              onPointerDown={(e) => {
+                sheetDragStartYRef.current = e.clientY;
+                sheetDragStartTimeRef.current = Date.now();
+                setIsDraggingSheet(true);
+                if (e.currentTarget.setPointerCapture) {
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // ignore unsupported capture
+                  }
+                }
+              }}
+              onPointerMove={(e) => {
+                if (sheetDragStartYRef.current === null) return;
+                const delta = Math.max(0, e.clientY - sheetDragStartYRef.current);
+                setSheetDragY(delta);
+              }}
+              onPointerUp={() => {
+                if (sheetDragStartYRef.current === null) return;
+                const elapsed = Date.now() - sheetDragStartTimeRef.current;
+                const shouldClose =
+                  sheetDragY > 95 || (sheetDragY > 36 && elapsed < 260);
+                sheetDragStartYRef.current = null;
+                setIsDraggingSheet(false);
+                if (shouldClose) {
+                  setSheetDragY(0);
                   setIsMobileElevationOpen(false);
                   setHoveredPointIndex(null);
-                }}
-                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-md text-topo-muted hover:text-topo-ink hover:bg-topo-canvas transition-colors"
-                aria-label="Close elevation profile"
-              >
-                <X className="w-4 h-4" />
-              </button>
+                } else {
+                  setSheetDragY(0);
+                }
+              }}
+              onPointerCancel={() => {
+                sheetDragStartYRef.current = null;
+                setIsDraggingSheet(false);
+                setSheetDragY(0);
+              }}
+            >
+              <div className="pt-3 pb-1.5 flex justify-center">
+                <div className="w-12 h-1.5 bg-topo-muted/45 rounded-full" />
+              </div>
+              <div className="px-4 pb-2.5 border-b border-topo-border flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2
+                    id="mobile-elevation-sheet-title"
+                    className="font-display text-sm font-bold text-topo-ink"
+                  >
+                    Elevation Profile
+                  </h2>
+                  <p className="text-[11px] text-topo-muted truncate">
+                    {routeName} · Tap graph or slide sideways to inspect
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => {
+                    setIsMobileElevationOpen(false);
+                    setHoveredPointIndex(null);
+                  }}
+                  className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-md text-topo-muted hover:text-topo-ink hover:bg-topo-canvas transition-colors"
+                  aria-label="Close elevation profile"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <div className="overflow-y-auto">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
               <ElevationProfileChart
                 variant="sheet"
                 trackPoints={trackPoints}
