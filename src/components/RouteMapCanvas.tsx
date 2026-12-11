@@ -338,7 +338,8 @@ function MapTypeSync({
 
   useEffect(() => {
     if (!map) return;
-    map.setMapTypeId(mapType);
+    // Plain satellite imagery has no roads or labels; hybrid overlays them.
+    map.setMapTypeId(mapType === 'satellite' ? 'hybrid' : mapType);
   }, [map, mapType]);
 
   useEffect(() => {

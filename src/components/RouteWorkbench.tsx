@@ -1,11 +1,10 @@
 import { useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   ArrowUpDown,
   Bookmark,
   FileUp,
   FolderOpen,
+  GripVertical,
   Link2,
   LogOut,
   MapPin,
@@ -13,9 +12,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Route,
   Search,
-  Spline,
   Trash2,
 } from 'lucide-react';
 import { useMapsLibrary } from '@vis.gl/react-google-maps';
@@ -56,12 +53,10 @@ interface RouteWorkbenchProps {
   onRouteNameChange: (name: string) => void;
   waypoints: Waypoint[];
   isGpxMode: boolean;
-  onExitGpxMode: () => void;
   onImportGpxFile: (parsed: ParsedGpxImport) => void;
   onAddWaypoint: (wp: Omit<Waypoint, 'id'>) => void;
   onRemoveWaypoint: (id: string) => void;
-  onMoveWaypoint: (index: number, direction: -1 | 1) => void;
-  onToggleWaypointSegmentMode: (id: string) => void;
+  onReorderWaypoint: (from: number, to: number) => void;
   onReverseWaypoints: () => void;
   onClearWaypoints: () => void;
   onImportWaypoints: (
@@ -152,12 +147,10 @@ export function RouteWorkbench({
   onRouteNameChange,
   waypoints,
   isGpxMode,
-  onExitGpxMode,
   onImportGpxFile,
   onAddWaypoint,
   onRemoveWaypoint,
-  onMoveWaypoint,
-  onToggleWaypointSegmentMode,
+  onReorderWaypoint,
   onReverseWaypoints,
   onClearWaypoints,
   onImportWaypoints,
@@ -202,6 +195,84 @@ export function RouteWorkbench({
   const [importError, setImportError] = useState<string | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [gpxUploadError, setGpxUploadError] = useState<string | null>(null);
+
+  // Stops are reordered only by dragging their grip handle. Pointer events
+  // cover mouse and touch; item midpoints are measured once when a drag starts.
+  const stopsListRef = useRef<HTMLUListElement | null>(null);
+  const stopDragRef = useRef<{
+    pointerId: number;
+    from: number;
+    to: number;
+    startY: number;
+    centers: number[];
+  } | null>(null);
+  const [stopDrag, setStopDrag] = useState<{
+    from: number;
+    to: number;
+    dy: number;
+    height: number;
+  } | null>(null);
+
+  const handleStopGripPointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    index: number
+  ) => {
+    if (e.button !== 0 || !stopsListRef.current) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rects = Array.from(stopsListRef.current.children).map((el) =>
+      el.getBoundingClientRect()
+    );
+    stopDragRef.current = {
+      pointerId: e.pointerId,
+      from: index,
+      to: index,
+      startY: e.clientY,
+      centers: rects.map((r) => r.top + r.height / 2),
+    };
+    setStopDrag({
+      from: index,
+      to: index,
+      dy: 0,
+      height: rects[index]?.height ?? 0,
+    });
+  };
+
+  const handleStopGripPointerMove = (
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    const drag = stopDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dy = e.clientY - drag.startY;
+    const draggedCenter = drag.centers[drag.from] + dy;
+    let to = drag.from;
+    drag.centers.forEach((center, idx) => {
+      if (idx < drag.from && draggedCenter < center) to = Math.min(to, idx);
+      if (idx > drag.from && draggedCenter > center) to = Math.max(to, idx);
+    });
+    drag.to = to;
+    setStopDrag((prev) => (prev ? { ...prev, to, dy } : prev));
+  };
+
+  const finishStopDrag = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    commit: boolean
+  ) => {
+    const drag = stopDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    stopDragRef.current = null;
+    setStopDrag(null);
+    if (commit && drag.to !== drag.from) onReorderWaypoint(drag.from, drag.to);
+  };
+
+  const stopDragOffset = (idx: number): number => {
+    if (!stopDrag) return 0;
+    const { from, to, dy, height } = stopDrag;
+    if (idx === from) return dy;
+    if (from < to && idx > from && idx <= to) return -height;
+    if (from > to && idx >= to && idx < from) return height;
+    return 0;
+  };
 
   const handleSelectSuggestion = async (
     suggestion: google.maps.places.AutocompleteSuggestion
@@ -351,44 +422,32 @@ export function RouteWorkbench({
 
         {activeTab === 'builder' && (
           <>
-            {isGpxMode ? (
-              <div className="p-3 bg-topo-canvas border border-topo-border rounded-md space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-topo-ink">
-                    Inspecting Uploaded GPX Track
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onExitGpxMode}
-                    className="text-[11px] font-medium text-trail-accent hover:underline whitespace-nowrap"
-                  >
-                    Switch to Route Builder
-                  </button>
-                </div>
-                <p className="text-[11px] text-topo-muted leading-relaxed">
-                  Adjust Elevation Smoothing below to filter single-segment DEM
-                  grade spikes, then export the cleaned GPX 1.1 file.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <div>
-                  <label
-                    htmlFor="builder-route-name"
-                    className="block text-xs font-semibold text-topo-ink mb-1"
-                  >
-                    Route Name
-                  </label>
-                  <input
-                    id="builder-route-name"
-                    type="text"
-                    value={routeName}
-                    onChange={(e) => onRouteNameChange(e.target.value)}
-                    placeholder="Untitled Cycling Route"
-                    className="w-full px-3 py-2 text-sm bg-topo-canvas text-topo-ink border border-topo-border rounded-md focus:outline-none focus:border-trail-accent transition-colors"
-                  />
-                </div>
+            {isGpxMode && (
+              <p className="p-3 bg-topo-canvas border border-topo-border rounded-md text-[11px] text-topo-muted leading-relaxed">
+                Showing the track from your GPX file. Removing, reordering or
+                reversing stops re-routes it between the stops instead.
+              </p>
+            )}
 
+            <div className="space-y-3">
+              <div>
+                <label
+                  htmlFor="builder-route-name"
+                  className="block text-xs font-semibold text-topo-ink mb-1"
+                >
+                  Route Name
+                </label>
+                <input
+                  id="builder-route-name"
+                  type="text"
+                  value={routeName}
+                  onChange={(e) => onRouteNameChange(e.target.value)}
+                  placeholder="Untitled Cycling Route"
+                  className="w-full px-3 py-2 text-sm bg-topo-canvas text-topo-ink border border-topo-border rounded-md focus:outline-none focus:border-trail-accent transition-colors"
+                />
+              </div>
+
+              {!isGpxMode && (
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <label
@@ -455,8 +514,8 @@ export function RouteWorkbench({
                     </div>
                   )}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
             {routeError && (
               <div
@@ -485,157 +544,147 @@ export function RouteWorkbench({
               </div>
             )}
 
-            {!isGpxMode && (
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <h2 className="text-xs font-semibold text-topo-ink">
-                    Route Stops ({waypoints.length})
-                  </h2>
-                  {waypoints.length > 0 && (
-                    <div className="flex items-center gap-2">
-                      {waypoints.length >= 2 && (
-                        <button
-                          type="button"
-                          onClick={onReverseWaypoints}
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-topo-muted hover:text-topo-ink transition-colors whitespace-nowrap"
-                          title="Reverse route direction"
-                        >
-                          <ArrowUpDown className="w-3 h-3" />
-                          Reverse
-                        </button>
-                      )}
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <h2 className="text-xs font-semibold text-topo-ink">
+                  Route Stops ({waypoints.length})
+                </h2>
+                {waypoints.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    {waypoints.length >= 2 && (
                       <button
                         type="button"
-                        onClick={onClearWaypoints}
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-topo-muted hover:text-red-600 dark:hover:text-red-400 transition-colors whitespace-nowrap"
+                        onClick={onReverseWaypoints}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-topo-muted hover:text-topo-ink transition-colors whitespace-nowrap"
+                        title="Reverse route direction"
                       >
-                        <RotateCcw className="w-3 h-3" />
-                        Clear
+                        <ArrowUpDown className="w-3 h-3" />
+                        Reverse
                       </button>
-                    </div>
-                  )}
-                </div>
-
-                {waypoints.length === 0 ? (
-                  <div className="p-4 border border-dashed border-topo-border rounded-md bg-topo-canvas/60 text-xs text-topo-muted space-y-2">
-                    <p className="leading-relaxed">
-                      Click or tap on the map to place routed stops, right-click
-                      (or hold on mobile) to connect an unmapped trail directly,
-                      or import a Google Maps link or GPX file.
-                    </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onClearWaypoints}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-topo-muted hover:text-red-600 dark:hover:text-red-400 transition-colors whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Clear
+                    </button>
                   </div>
-                ) : (
-                  <ul className="divide-y divide-topo-border border border-topo-border rounded-md bg-topo-surface">
-                    {waypoints.map((wp, idx) => {
-                      const isStart = idx === 0;
-                      const isFinish =
-                        idx === waypoints.length - 1 && waypoints.length > 1;
-                      const segMode: SegmentMode =
-                        idx > 0 && wp.segmentMode === 'direct'
-                          ? 'direct'
-                          : 'routed';
-                      const code = isStart
-                        ? 'S'
-                        : isFinish
-                          ? 'F'
-                          : String(idx + 1);
-                      return (
-                        <li
-                          key={wp.id}
-                          className="px-3 py-2 flex items-center gap-2.5 hover:bg-topo-canvas/50 transition-colors"
-                        >
-                          <span
-                            className={`w-5 h-5 rounded-full shrink-0 flex items-center justify-center text-[10px] font-mono font-semibold text-white ${
-                              isStart
-                                ? 'bg-emerald-600'
-                                : isFinish
-                                  ? 'bg-trail-accent'
-                                  : 'bg-[#161A17] dark:bg-[#2F3731]'
-                            } ${segMode === 'direct' ? 'ring-2 ring-orange-400/80 ring-offset-1 ring-offset-topo-surface' : ''}`}
-                          >
-                            {code}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-medium text-topo-ink truncate">
-                              {wp.label}
-                            </p>
-                            <p className="text-[11px] font-mono text-topo-muted tabular-nums truncate">
-                              {wp.lat.toFixed(4)}, {wp.lng.toFixed(4)}
-                              {idx > 0 && segMode === 'direct' && (
-                                <span className="text-trail-accent font-sans font-medium">
-                                  {' '}
-                                  · Direct Trail
-                                </span>
-                              )}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-0.5 shrink-0">
-                            {idx > 0 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onToggleWaypointSegmentMode(wp.id)
-                                }
-                                title={
-                                  segMode === 'direct'
-                                    ? 'Switch incoming leg to map-routed'
-                                    : 'Switch incoming leg to Direct Trail straight line'
-                                }
-                                aria-label={
-                                  segMode === 'direct'
-                                    ? 'Switch to map routed leg'
-                                    : 'Switch to Direct Trail leg'
-                                }
-                                className={`px-1.5 py-1 rounded text-[11px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap min-h-[30px] ${
-                                  segMode === 'direct'
-                                    ? 'bg-orange-500/15 text-trail-accent hover:bg-orange-500/25'
-                                    : 'text-topo-muted hover:text-topo-ink hover:bg-topo-canvas'
-                                }`}
-                              >
-                                {segMode === 'direct' ? (
-                                  <Spline className="w-3 h-3" />
-                                ) : (
-                                  <Route className="w-3 h-3" />
-                                )}
-                                <span>
-                                  {segMode === 'direct' ? 'Direct' : 'Route'}
-                                </span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => onMoveWaypoint(idx, -1)}
-                              className="p-1.5 text-topo-muted hover:text-topo-ink disabled:opacity-30"
-                              aria-label="Move stop up"
-                            >
-                              <ArrowUp className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === waypoints.length - 1}
-                              onClick={() => onMoveWaypoint(idx, 1)}
-                              className="p-1.5 text-topo-muted hover:text-topo-ink disabled:opacity-30"
-                              aria-label="Move stop down"
-                            >
-                              <ArrowDown className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onRemoveWaypoint(wp.id)}
-                              className="p-1.5 text-topo-muted hover:text-red-600 dark:hover:text-red-400"
-                              aria-label="Remove stop"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
                 )}
               </div>
-            )}
+
+              {waypoints.length === 0 ? (
+                <div className="p-4 border border-dashed border-topo-border rounded-md bg-topo-canvas/60 text-xs text-topo-muted space-y-2">
+                  <p className="leading-relaxed">
+                    Click or tap on the map to place routed stops, right-click
+                    (or hold on mobile) to connect an unmapped trail directly,
+                    or import a Google Maps link or GPX file.
+                  </p>
+                </div>
+              ) : (
+                <ul
+                  ref={stopsListRef}
+                  className={`divide-y divide-topo-border border border-topo-border rounded-md bg-topo-surface ${
+                    stopDrag ? 'select-none' : ''
+                  }`}
+                >
+                  {waypoints.map((wp, idx) => {
+                    const isStart = idx === 0;
+                    const isFinish =
+                      idx === waypoints.length - 1 && waypoints.length > 1;
+                    const segMode: SegmentMode =
+                      idx > 0 && wp.segmentMode === 'direct'
+                        ? 'direct'
+                        : 'routed';
+                    const code = isStart
+                      ? 'S'
+                      : isFinish
+                        ? 'F'
+                        : String(idx + 1);
+                    const offset = stopDragOffset(idx);
+                    const isDragged = stopDrag?.from === idx;
+                    return (
+                      <li
+                        key={wp.id}
+                        style={
+                          offset
+                            ? { transform: `translateY(${offset}px)` }
+                            : undefined
+                        }
+                        className={`pl-1.5 pr-3 py-2 flex items-center gap-2 bg-topo-surface ${
+                          isDragged
+                            ? 'relative z-10 shadow-md ring-1 ring-topo-border'
+                            : stopDrag
+                              ? 'transition-transform duration-150'
+                              : 'hover:bg-topo-canvas/50 transition-colors'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onPointerDown={(e) => handleStopGripPointerDown(e, idx)}
+                          onPointerMove={handleStopGripPointerMove}
+                          onPointerUp={(e) => finishStopDrag(e, true)}
+                          onPointerCancel={(e) => finishStopDrag(e, false)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowUp' && idx > 0) {
+                              e.preventDefault();
+                              onReorderWaypoint(idx, idx - 1);
+                            } else if (
+                              e.key === 'ArrowDown' &&
+                              idx < waypoints.length - 1
+                            ) {
+                              e.preventDefault();
+                              onReorderWaypoint(idx, idx + 1);
+                            }
+                          }}
+                          className={`p-1 rounded touch-none text-topo-muted hover:text-topo-ink hover:bg-topo-canvas ${
+                            isDragged ? 'cursor-grabbing' : 'cursor-grab'
+                          }`}
+                          aria-label={`Reorder ${wp.label} (drag, or arrow keys)`}
+                          title="Drag to reorder"
+                        >
+                          <GripVertical className="w-4 h-4" />
+                        </button>
+                        <span
+                          className={`w-5 h-5 rounded-full shrink-0 flex items-center justify-center text-[10px] font-mono font-semibold text-white ${
+                            isStart
+                              ? 'bg-emerald-600'
+                              : isFinish
+                                ? 'bg-trail-accent'
+                                : 'bg-[#161A17] dark:bg-[#2F3731]'
+                          } ${segMode === 'direct' ? 'ring-2 ring-orange-400/80 ring-offset-1 ring-offset-topo-surface' : ''}`}
+                        >
+                          {code}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-medium text-topo-ink truncate">
+                            {wp.label}
+                          </p>
+                          <p className="text-[11px] font-mono text-topo-muted tabular-nums truncate">
+                            {wp.lat.toFixed(4)}, {wp.lng.toFixed(4)}
+                            {idx > 0 && segMode === 'direct' && (
+                              <span className="text-trail-accent font-sans font-medium">
+                                {' '}
+                                · Direct Trail
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveWaypoint(wp.id)}
+                          className="p-1.5 shrink-0 text-topo-muted hover:text-red-600 dark:hover:text-red-400"
+                          aria-label="Remove stop"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
 
             {/* Elevation Smoothing & Routing Controls */}
             <div className="pt-2 border-t border-topo-border space-y-3">
@@ -772,7 +821,7 @@ export function RouteWorkbench({
                   </button>
                 </div>
 
-                {!isGpxMode && currentSummary && waypoints.length >= 2 && (
+                {currentSummary && waypoints.length >= 2 && (
                   <button
                     type="button"
                     disabled={isSavingToDrive}
@@ -1037,7 +1086,7 @@ export function RouteWorkbench({
                   </div>
                 </div>
 
-                {!isGpxMode && currentSummary && waypoints.length >= 2 && (
+                {currentSummary && waypoints.length >= 2 && (
                   <button
                     type="button"
                     disabled={isSavingToDrive}

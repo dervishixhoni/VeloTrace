@@ -35,6 +35,7 @@ import type {
   RouteConfig,
   SavedRoute,
   SupportedTravelMode,
+  UnitSystem,
   Waypoint,
 } from './types/route';
 import { formatDistance, formatElevation } from './utils/geo';
@@ -64,6 +65,25 @@ function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random()
     .toString(36)
     .slice(2, 7)}`;
+}
+
+// "<name>-<distance>-<YYYY-MM-DD-HHmm>", e.g. "route-42.3km-2026-12-11-1430".
+// An earlier suffix is replaced so re-saving a loaded route doesn't stack them.
+function buildSavedRouteName(
+  name: string,
+  distanceMeters: number,
+  unit: UnitSystem,
+  at = new Date()
+): string {
+  const base = name
+    .trim()
+    .replace(/-\d+(?:\.\d+)?(?:km|mi)-\d{4}-\d{2}-\d{2}-\d{4}$/, '');
+  const prefix = !base || base === 'Untitled Cycling Route' ? 'route' : base;
+  const distance = formatDistance(distanceMeters, unit).replace(' ', '');
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const date = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+  const time = `${pad(at.getHours())}${pad(at.getMinutes())}`;
+  return `${prefix}-${distance}-${date}-${time}`;
 }
 
 function loadLegacyLocalRoutes(): SavedRoute[] {
@@ -314,18 +334,6 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
     [importedGpx, showToast]
   );
 
-  const handleToggleWaypointSegmentMode = useCallback((id: string) => {
-    setImportedGpx(null);
-    setSelectedClimbIndex(null);
-    setWaypoints((prev) =>
-      prev.map((wp, idx) => {
-        if (wp.id !== id || idx === 0) return wp;
-        const nextMode = wp.segmentMode === 'direct' ? 'routed' : 'direct';
-        return { ...wp, segmentMode: nextMode };
-      })
-    );
-  }, []);
-
   const handleMarkerDragEnd = useCallback(
     (id: string, coords: LatLngPoint) => {
       if (importedGpx) return;
@@ -351,16 +359,16 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
     });
   }, []);
 
-  const handleMoveWaypoint = useCallback(
-    (index: number, direction: -1 | 1) => {
+  const handleReorderWaypoint = useCallback(
+    (from: number, to: number) => {
+      if (from === to) return;
       setImportedGpx(null);
       setSelectedClimbIndex(null);
       setWaypoints((prev) => {
-        const target = index + direction;
-        if (target < 0 || target >= prev.length) return prev;
+        if (to < 0 || to >= prev.length) return prev;
         const copy = [...prev];
-        const [item] = copy.splice(index, 1);
-        copy.splice(target, 0, item);
+        const [item] = copy.splice(from, 1);
+        copy.splice(to, 0, item);
         if (copy.length > 0 && copy[0].segmentMode === 'direct') {
           copy[0] = { ...copy[0], segmentMode: 'routed' };
         }
@@ -439,14 +447,6 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
     [showToast]
   );
 
-  const handleExitGpxMode = useCallback(() => {
-    setImportedGpx(null);
-    setSelectedClimbIndex(null);
-    setHoveredPointIndex(null);
-    setWaypoints([]);
-    setRouteName('Untitled Cycling Route');
-  }, []);
-
   const handleConfigChange = useCallback((patch: Partial<RouteConfig>) => {
     setSelectedClimbIndex(null);
     setConfig((prev) => ({ ...prev, ...patch }));
@@ -500,7 +500,11 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
       if (!token) return;
     }
 
-    const finalName = routeName.trim() || 'VeloTrace Route';
+    const finalName = buildSavedRouteName(
+      routeName,
+      data.summary.distanceMeters,
+      config.unitSystem
+    );
     const routePayload: SavedRoute = {
       id: makeId('route'),
       name: finalName,
@@ -816,12 +820,10 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
           onRouteNameChange={setRouteName}
           waypoints={waypoints}
           isGpxMode={Boolean(importedGpx)}
-          onExitGpxMode={handleExitGpxMode}
           onImportGpxFile={handleImportGpxFile}
           onAddWaypoint={handleAddWaypoint}
           onRemoveWaypoint={handleRemoveWaypoint}
-          onMoveWaypoint={handleMoveWaypoint}
-          onToggleWaypointSegmentMode={handleToggleWaypointSegmentMode}
+          onReorderWaypoint={handleReorderWaypoint}
           onReverseWaypoints={handleReverseWaypoints}
           onClearWaypoints={handleClearWaypoints}
           onImportWaypoints={handleImportWaypoints}
