@@ -18,7 +18,16 @@ import type {
   Waypoint,
 } from './types/route';
 
-const MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string;
+declare global {
+  interface Window {
+    __MAPS_API_KEY__?: string;
+  }
+}
+
+// Production: injected into index.html by server.ts. Dev: read from .env by Vite.
+const MAPS_API_KEY =
+  window.__MAPS_API_KEY__ ||
+  (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string);
 const SAVED_ROUTES_KEY = 'velotrace_saved_routes_v1';
 
 const DEFAULT_CONFIG: RouteConfig = {

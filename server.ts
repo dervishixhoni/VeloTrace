@@ -1,5 +1,6 @@
 import express from 'express';
 import dns from 'node:dns/promises';
+import fs from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -541,9 +542,18 @@ async function createServer() {
 
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    // Inject the Maps key at serve time so it only lives in the runtime
+    // environment (Secret Manager on Cloud Run), never in the built bundle.
+    const mapsKey = process.env.VITE_GOOGLE_MAPS_API_KEY?.trim() ?? '';
+    const indexHtml = (
+      await fs.readFile(path.join(distDir, 'index.html'), 'utf8')
+    ).replace(
+      '</head>',
+      `<script>window.__MAPS_API_KEY__=${JSON.stringify(mapsKey).replace(/</g, '\\u003c')};</script></head>`
+    );
+    app.use(express.static(distDir, { index: false }));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.type('html').send(indexHtml);
     });
   } else {
     const { createServer: createViteServer } = await import('vite');
