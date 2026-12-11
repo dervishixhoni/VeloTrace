@@ -31,7 +31,7 @@ interface GpxExportModalProps {
   onElevationSmoothingChange: (smoothing: ElevationSmoothing) => void;
   isGpxMode: boolean;
   travelMode: SupportedTravelMode;
-  onAfterExport: (name: string) => void;
+  onAfterExport: (name: string, gpxXml: string) => void;
 }
 
 export function GpxExportModal({
@@ -72,7 +72,7 @@ export function GpxExportModal({
 
   const handleDownload = () => {
     downloadGpxFile(routeName, gpxString);
-    onAfterExport(routeName);
+    onAfterExport(routeName, gpxString);
     onClose();
   };
 
@@ -88,13 +88,13 @@ export function GpxExportModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="gpx-export-title"
     >
-      <div className="bg-white border border-topo-border rounded-lg w-full max-w-xl shadow-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-topo-border flex items-center justify-between">
+      <div className="bg-topo-surface border border-topo-border rounded-lg w-full max-w-xl shadow-xl overflow-hidden max-h-[90dvh] flex flex-col">
+        <div className="px-5 py-4 border-b border-topo-border flex items-center justify-between shrink-0">
           <div>
             <h2
               id="gpx-export-title"
@@ -109,14 +109,14 @@ export function GpxExportModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 text-topo-muted hover:text-topo-ink rounded-md hover:bg-topo-canvas transition-colors"
+            className="p-2 text-topo-muted hover:text-topo-ink rounded-md hover:bg-topo-canvas transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
             aria-label="Close export modal"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-5 space-y-4 overflow-y-auto topo-scroll">
           <div>
             <label
               htmlFor="export-route-name"
@@ -130,14 +130,13 @@ export function GpxExportModal({
               value={routeName}
               onChange={(e) => onRouteNameChange(e.target.value)}
               placeholder="e.g. Tirana Farke Hekal Loop"
-              className="w-full px-3 py-2 text-sm bg-topo-canvas border border-topo-border rounded-md focus:outline-none focus:border-trail-accent"
+              className="w-full px-3 py-2 text-sm bg-topo-canvas text-topo-ink border border-topo-border rounded-md focus:outline-none focus:border-trail-accent"
             />
             <p className="text-[11px] font-mono text-topo-muted mt-1">
               File: {sanitizeFilename(routeName)} · ~{approxKb} KB
             </p>
           </div>
 
-          {/* Elevation Smoothing & Density */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <span className="block text-xs font-medium text-topo-ink mb-1.5">
@@ -157,7 +156,7 @@ export function GpxExportModal({
                     onClick={() => onElevationSmoothingChange(opt.value)}
                     className={`flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                       elevationSmoothing === opt.value
-                        ? 'bg-white text-topo-ink shadow-xs border border-topo-border/60'
+                        ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border'
                         : 'text-topo-muted hover:text-topo-ink'
                     }`}
                   >
@@ -178,7 +177,7 @@ export function GpxExportModal({
                     onClick={() => onExportDensityChange('standard')}
                     className={`flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                       exportDensity === 'standard'
-                        ? 'bg-white text-topo-ink shadow-xs border border-topo-border/60'
+                        ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border'
                         : 'text-topo-muted hover:text-topo-ink'
                     }`}
                   >
@@ -189,7 +188,7 @@ export function GpxExportModal({
                     onClick={() => onExportDensityChange('high')}
                     className={`flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                       exportDensity === 'high'
-                        ? 'bg-white text-topo-ink shadow-xs border border-topo-border/60'
+                        ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border'
                         : 'text-topo-muted hover:text-topo-ink'
                     }`}
                   >
@@ -228,7 +227,6 @@ export function GpxExportModal({
             </label>
           )}
 
-          {/* Summary & Raw vs Smoothed Comparison */}
           {summary && (
             <div className="py-2.5 px-3 bg-topo-canvas border border-topo-border rounded-md text-xs font-mono tabular-nums space-y-1">
               <div className="flex flex-wrap items-center gap-2 text-topo-ink">
@@ -278,7 +276,7 @@ export function GpxExportModal({
               >
                 {copied ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                     Copied XML
                   </>
                 ) : (
@@ -296,7 +294,7 @@ export function GpxExportModal({
           </div>
         </div>
 
-        <div className="px-5 py-3.5 bg-topo-canvas border-t border-topo-border flex items-center justify-end gap-3">
+        <div className="px-5 py-3.5 bg-topo-canvas border-t border-topo-border flex items-center justify-end gap-3 shrink-0 pb-[calc(0.875rem+env(safe-area-inset-bottom))]">
           <button
             type="button"
             onClick={onClose}

@@ -1,4 +1,5 @@
-export type SupportedTravelMode = 'BICYCLING' | 'WALKING' | 'DRIVING';
+export type SupportedTravelMode = 'WALKING' | 'DRIVING';
+export type SegmentMode = 'routed' | 'direct';
 export type UnitSystem = 'metric' | 'imperial';
 export type ExportDensity = 'standard' | 'high';
 export type ElevationSmoothing = 'raw' | 'balanced' | 'strong';
@@ -15,13 +16,11 @@ export interface Waypoint {
   lng: number;
   placeId?: string;
   source: 'search' | 'map-click' | 'url-import' | 'sample' | 'gpx-import';
+  segmentMode?: SegmentMode;
 }
 
 export interface RouteConfig {
   travelMode: SupportedTravelMode;
-  avoidHighways: boolean;
-  avoidTolls: boolean;
-  avoidFerries: boolean;
   loopToStart: boolean;
   unitSystem: UnitSystem;
   exportDensity: ExportDensity;
@@ -36,6 +35,7 @@ export interface ElevationTrackPoint {
   cumulativeDistanceMeters: number;
   gradePercent: number;
   resolutionMeters?: number;
+  segmentMode?: SegmentMode;
 }
 
 export interface ClimbSegment {
@@ -67,9 +67,12 @@ export interface SavedRoute {
   id: string;
   name: string;
   createdAt: string;
+  updatedAt?: string;
   waypoints: Waypoint[];
   config: RouteConfig;
   summary: RouteSummary;
+  driveFileId?: string;
+  driveGpxFileId?: string;
 }
 
 export interface ParsedMapsUrlResult {

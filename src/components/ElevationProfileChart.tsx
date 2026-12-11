@@ -24,6 +24,7 @@ interface ElevationProfileChartProps {
   selectedClimbIndex: number | null;
   hoveredIndex: number | null;
   onHoverPoint: (index: number | null) => void;
+  variant?: 'docked' | 'sheet';
 }
 
 export function ElevationProfileChart({
@@ -37,6 +38,7 @@ export function ElevationProfileChart({
   selectedClimbIndex,
   hoveredIndex,
   onHoverPoint,
+  variant = 'docked',
 }: ElevationProfileChartProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const chartBoxRef = useRef<HTMLDivElement | null>(null);
@@ -47,7 +49,7 @@ export function ElevationProfileChart({
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
-      const width = Math.max(320, Math.round(rect.width));
+      const width = Math.max(280, Math.round(rect.width));
       const height = Math.max(120, Math.round(rect.height));
       setSvgSize((prev) =>
         prev.width === width && prev.height === height
@@ -63,13 +65,13 @@ export function ElevationProfileChart({
 
   const chartWidth = svgSize.width;
   const chartHeight = svgSize.height;
-  const padLeft = 58;
-  const padRight = 20;
+  const padLeft = 56;
+  const padRight = 18;
   const padTop = 14;
   const padBottom = 24;
 
-  const plotWidth = chartWidth - padLeft - padRight;
-  const plotHeight = chartHeight - padTop - padBottom;
+  const plotWidth = Math.max(100, chartWidth - padLeft - padRight);
+  const plotHeight = Math.max(60, chartHeight - padTop - padBottom);
 
   const chartModel = useMemo(() => {
     if (trackPoints.length < 2) return null;
@@ -181,12 +183,12 @@ export function ElevationProfileChart({
       yTicks,
       xTicks,
     };
-  }, [trackPoints, plotWidth, plotHeight, elevationSmoothing]);
+  }, [trackPoints, plotWidth, plotHeight, chartWidth, elevationSmoothing]);
 
-  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+  const updatePointFromClientX = (clientX: number) => {
     if (!svgRef.current || !chartModel) return;
     const rect = svgRef.current.getBoundingClientRect();
-    const relX = ((e.clientX - rect.left) / rect.width) * chartWidth;
+    const relX = ((clientX - rect.left) / rect.width) * chartWidth;
     const clampedRatio = Math.max(
       0,
       Math.min(1, (relX - padLeft) / plotWidth)
@@ -223,19 +225,23 @@ export function ElevationProfileChart({
   return (
     <section
       aria-label="Route elevation profile"
-      className="h-[224px] shrink-0 bg-white border-t border-topo-border flex flex-col select-none"
+      className={
+        variant === 'sheet'
+          ? 'h-[260px] bg-topo-surface flex flex-col select-none'
+          : 'h-[224px] shrink-0 bg-topo-surface border-t border-topo-border flex flex-col select-none'
+      }
     >
       {/* Top metric summary strip */}
-      <div className="px-4 py-2 border-b border-topo-border/80 flex flex-wrap items-center justify-between gap-4 text-xs">
+      <div className="px-4 py-2 border-b border-topo-border/80 flex flex-wrap items-center justify-between gap-3 text-xs">
         {summary && trackPoints.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-topo-ink font-mono tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-topo-ink font-mono tabular-nums">
             <span className="font-semibold">
               {formatDistance(summary.distanceMeters, unitSystem)}
             </span>
             <span className="text-topo-muted" aria-hidden="true">
               ·
             </span>
-            <span className="text-emerald-700 font-medium">
+            <span className="text-emerald-700 dark:text-emerald-400 font-medium">
               +{formatElevation(summary.elevationGainMeters, unitSystem)} climb
             </span>
             <span className="text-topo-muted" aria-hidden="true">
@@ -278,7 +284,7 @@ export function ElevationProfileChart({
           <div className="text-topo-muted">
             {isLoading
               ? loadingStage === 'elevation'
-                ? 'Sampling elevation along road geometry...'
+                ? 'Sampling elevation along route geometry...'
                 : 'Computing route geometry...'
               : 'Add at least 2 waypoints, paste a Google Maps link, or upload a GPX file.'}
           </div>
@@ -287,7 +293,7 @@ export function ElevationProfileChart({
         {/* Grade legend or active cursor readout */}
         <div className="flex items-center gap-3 font-mono tabular-nums text-[11px]">
           {activePoint ? (
-            <div className="flex items-center gap-2.5 text-topo-ink font-medium">
+            <div className="flex items-center gap-2 text-topo-ink font-medium">
               <span>
                 {formatDistance(
                   activePoint.pt.cumulativeDistanceMeters,
@@ -336,7 +342,7 @@ export function ElevationProfileChart({
       {/* Chart body */}
       <div className="relative flex-1 min-h-0 px-2 py-1">
         {isLoading && (
-          <div className="absolute inset-0 z-10 bg-white/80 backdrop-blur-[1px] flex items-center justify-center">
+          <div className="absolute inset-0 z-10 bg-topo-surface/85 backdrop-blur-[1px] flex items-center justify-center">
             <div className="w-[94%] h-[78%] rounded bg-topo-canvas border border-topo-border animate-pulse flex items-center justify-center text-xs text-topo-muted font-medium">
               {loadingStage === 'elevation'
                 ? 'Querying terrain elevation samples...'
@@ -350,9 +356,28 @@ export function ElevationProfileChart({
             <svg
               ref={svgRef}
               viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-              className="w-full h-full cursor-crosshair overflow-visible block"
-              onPointerMove={handlePointerMove}
-              onPointerLeave={() => onHoverPoint(null)}
+              className="w-full h-full cursor-crosshair overflow-visible block touch-none"
+              onPointerDown={(e) => {
+                if (e.currentTarget.setPointerCapture) {
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // ignore unsupported pointer capture
+                  }
+                }
+                updatePointFromClientX(e.clientX);
+              }}
+              onPointerMove={(e) => updatePointFromClientX(e.clientX)}
+              onPointerUp={() => {
+                if (variant === 'docked') {
+                  onHoverPoint(null);
+                }
+              }}
+              onPointerLeave={() => {
+                if (variant === 'docked') {
+                  onHoverPoint(null);
+                }
+              }}
             >
               {chartModel.yTicks.map((tick, idx) => (
                 <g key={idx}>
@@ -361,7 +386,7 @@ export function ElevationProfileChart({
                     y1={tick.y}
                     x2={chartWidth - padRight}
                     y2={tick.y}
-                    stroke="#E2E6DE"
+                    stroke="var(--color-topo-border)"
                     strokeDasharray="3 3"
                     strokeWidth={1}
                   />
@@ -369,58 +394,58 @@ export function ElevationProfileChart({
                     x={padLeft - 8}
                     y={tick.y + 4}
                     textAnchor="end"
-                    className="fill-[#5A635C] text-[11px] font-mono"
+                    fill="var(--color-topo-muted)"
+                    className="text-[11px] font-mono"
                   >
                     {formatElevation(tick.ele, unitSystem)}
                   </text>
                 </g>
               ))}
 
-            {selectedClimb &&
-              chartModel.coords[selectedClimb.startIndex] &&
-              chartModel.coords[selectedClimb.endIndex] && (
-                <rect
-                  x={chartModel.coords[selectedClimb.startIndex].x}
-                  y={padTop}
-                  width={Math.max(
-                    4,
-                    chartModel.coords[selectedClimb.endIndex].x -
-                      chartModel.coords[selectedClimb.startIndex].x
-                  )}
-                  height={plotHeight}
-                  fill="#EA580C"
-                  fillOpacity={0.1}
+              {selectedClimb &&
+                chartModel.coords[selectedClimb.startIndex] &&
+                chartModel.coords[selectedClimb.endIndex] && (
+                  <rect
+                    x={chartModel.coords[selectedClimb.startIndex].x}
+                    y={padTop}
+                    width={Math.max(
+                      4,
+                      chartModel.coords[selectedClimb.endIndex].x -
+                        chartModel.coords[selectedClimb.startIndex].x
+                    )}
+                    height={plotHeight}
+                    fill="#EA580C"
+                    fillOpacity={0.14}
+                  />
+                )}
+
+              {chartModel.segments.map((seg, idx) => (
+                <path
+                  key={idx}
+                  d={seg.path}
+                  fill={seg.color}
+                  fillOpacity={0.25}
+                />
+              ))}
+
+              {elevationSmoothing !== 'raw' && (
+                <path
+                  d={chartModel.rawLinePath}
+                  fill="none"
+                  stroke="var(--color-topo-muted)"
+                  strokeWidth={1}
+                  strokeDasharray="2 3"
+                  strokeOpacity={0.55}
                 />
               )}
 
-            {chartModel.segments.map((seg, idx) => (
               <path
-                key={idx}
-                d={seg.path}
-                fill={seg.color}
-                fillOpacity={0.22}
-              />
-            ))}
-
-            {/* Faint dashed raw DEM baseline when smoothing is active */}
-            {elevationSmoothing !== 'raw' && (
-              <path
-                d={chartModel.rawLinePath}
+                d={chartModel.linePath}
                 fill="none"
-                stroke="#94A3B8"
-                strokeWidth={1}
-                strokeDasharray="2 3"
-                strokeOpacity={0.7}
+                stroke="var(--color-topo-ink)"
+                strokeWidth={1.75}
+                strokeLinejoin="round"
               />
-            )}
-
-            <path
-              d={chartModel.linePath}
-              fill="none"
-              stroke="#161A17"
-              strokeWidth={1.75}
-              strokeLinejoin="round"
-            />
 
               {chartModel.xTicks.map((tick, idx) => (
                 <text
@@ -434,7 +459,8 @@ export function ElevationProfileChart({
                         ? 'end'
                         : 'middle'
                   }
-                  className="fill-[#5A635C] text-[11px] font-mono"
+                  fill="var(--color-topo-muted)"
+                  className="text-[11px] font-mono"
                 >
                   {formatDistance(tick.dist, unitSystem)}
                 </text>
@@ -447,7 +473,7 @@ export function ElevationProfileChart({
                     y1={padTop}
                     x2={activePoint.x}
                     y2={padTop + plotHeight}
-                    stroke="#161A17"
+                    stroke="var(--color-topo-ink)"
                     strokeWidth={1}
                     strokeDasharray="2 2"
                   />
@@ -456,14 +482,14 @@ export function ElevationProfileChart({
                     cy={activePoint.y}
                     r={4.5}
                     fill={getGradeColor(activePoint.pt.gradePercent)}
-                    stroke="#FFFFFF"
+                    stroke="var(--color-topo-surface)"
                     strokeWidth={2}
                   />
                 </g>
               )}
             </svg>
           ) : (
-            <div className="h-full flex items-center justify-center text-xs text-topo-muted">
+            <div className="h-full flex items-center justify-center text-xs text-topo-muted text-center px-4">
               Elevation profile and grade bands will appear here once a route is loaded.
             </div>
           )}

@@ -42,7 +42,7 @@ export function buildGpx11String({
   waypoints,
   trackPoints,
   includeWaypoints = true,
-  travelMode = 'BICYCLING',
+  travelMode = 'WALKING',
 }: GpxBuildInput): string {
   const safeName = escapeXml(routeName.trim() || 'VeloTrace Route');
   const safeDesc = escapeXml(
@@ -51,11 +51,9 @@ export function buildGpx11String({
   );
   const isoTime = new Date().toISOString();
   const trackType =
-    travelMode === 'BICYCLING'
-      ? 'cycling'
-      : travelMode === 'WALKING'
-        ? 'hiking'
-        : 'driving';
+    travelMode === 'DRIVING'
+      ? 'driving'
+      : 'cycling';
 
   const lines: string[] = [
     '<?xml version="1.0" encoding="UTF-8"?>',

@@ -8,6 +8,7 @@ import type {
   ClimbSegment,
   ElevationTrackPoint,
   LatLngPoint,
+  SegmentMode,
   Waypoint,
 } from '../types/route';
 import { getGradeColor } from '../utils/geo';
@@ -20,8 +21,8 @@ interface RouteMapCanvasProps {
   selectedClimbIndex: number | null;
   hoveredIndex: number | null;
   mapType: 'terrain' | 'roadmap' | 'satellite';
-  showCyclingLayer: boolean;
   onMapClick: (coords: LatLngPoint) => void;
+  onMapDirectTrail: (coords: LatLngPoint) => void;
   onMarkerDragEnd: (id: string, coords: LatLngPoint) => void;
   fitTrigger: number;
   autoFitNonce: number;
@@ -29,12 +30,130 @@ interface RouteMapCanvasProps {
   locateTrigger: number;
 }
 
+function MapDirectTrailGestureHelper({
+  onMapDirectTrail,
+  suppressNextClickUntilRef,
+}: {
+  onMapDirectTrail: (coords: LatLngPoint) => void;
+  suppressNextClickUntilRef: { current: number };
+}) {
+  const map = useMap();
+  const callbackRef = useRef(onMapDirectTrail);
+
+  useEffect(() => {
+    callbackRef.current = onMapDirectTrail;
+  }, [onMapDirectTrail]);
+
+  useEffect(() => {
+    if (!map) return;
+
+    // Lightweight OverlayView solely to project mobile touch coordinates to LatLng
+    class TouchProjectionHelper extends google.maps.OverlayView {
+      onAdd() {}
+      draw() {}
+      onRemove() {}
+    }
+    const overlay = new TouchProjectionHelper();
+    overlay.setMap(map);
+
+    const rightClickListener = map.addListener(
+      'rightclick',
+      (ev: google.maps.MapMouseEvent) => {
+        if (ev.latLng) {
+          suppressNextClickUntilRef.current = Date.now() + 300;
+          callbackRef.current({
+            lat: ev.latLng.lat(),
+            lng: ev.latLng.lng(),
+          });
+        }
+      }
+    );
+
+    const mapDiv = map.getDiv();
+    let longPressTimer: number | null = null;
+    let startX = 0;
+    let startY = 0;
+
+    const clearLongPress = () => {
+      if (longPressTimer !== null) {
+        window.clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+    };
+
+    const handleContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
+    const handleTouchStart = (e: TouchEvent) => {
+      clearLongPress();
+      if (e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const rect = mapDiv.getBoundingClientRect();
+      startX = touch.clientX - rect.left;
+      startY = touch.clientY - rect.top;
+
+      longPressTimer = window.setTimeout(() => {
+        longPressTimer = null;
+        const projection = overlay.getProjection();
+        if (!projection) return;
+        const latLng = projection.fromContainerPixelToLatLng(
+          new google.maps.Point(startX, startY)
+        );
+        if (!latLng) return;
+
+        suppressNextClickUntilRef.current = Date.now() + 500;
+        if (typeof navigator !== 'undefined' && navigator.vibrate) {
+          navigator.vibrate(18);
+        }
+        callbackRef.current({
+          lat: latLng.lat(),
+          lng: latLng.lng(),
+        });
+      }, 500);
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (longPressTimer === null) return;
+      if (e.touches.length !== 1) {
+        clearLongPress();
+        return;
+      }
+      const touch = e.touches[0];
+      const rect = mapDiv.getBoundingClientRect();
+      const dx = touch.clientX - rect.left - startX;
+      const dy = touch.clientY - rect.top - startY;
+      if (Math.hypot(dx, dy) > 8) {
+        clearLongPress();
+      }
+    };
+
+    mapDiv.addEventListener('contextmenu', handleContextMenu);
+    mapDiv.addEventListener('touchstart', handleTouchStart, { passive: true });
+    mapDiv.addEventListener('touchmove', handleTouchMove, { passive: true });
+    mapDiv.addEventListener('touchend', clearLongPress, { passive: true });
+    mapDiv.addEventListener('touchcancel', clearLongPress, { passive: true });
+
+    return () => {
+      clearLongPress();
+      rightClickListener.remove();
+      overlay.setMap(null);
+      mapDiv.removeEventListener('contextmenu', handleContextMenu);
+      mapDiv.removeEventListener('touchstart', handleTouchStart);
+      mapDiv.removeEventListener('touchmove', handleTouchMove);
+      mapDiv.removeEventListener('touchend', clearLongPress);
+      mapDiv.removeEventListener('touchcancel', clearLongPress);
+    };
+  }, [map, suppressNextClickUntilRef]);
+
+  return null;
+}
+
 function RouteOverlaysController({
   trackPoints,
   viewport,
   climbs,
   selectedClimbIndex,
-  showCyclingLayer,
   fitTrigger,
   autoFitNonce,
 }: {
@@ -42,33 +161,18 @@ function RouteOverlaysController({
   viewport: google.maps.LatLngBounds | null;
   climbs: ClimbSegment[];
   selectedClimbIndex: number | null;
-  showCyclingLayer: boolean;
   fitTrigger: number;
   autoFitNonce: number;
 }) {
   const map = useMap();
   const polylinesRef = useRef<google.maps.Polyline[]>([]);
-  const cyclingLayerRef = useRef<google.maps.BicyclingLayer | null>(null);
   const lastFitTriggerRef = useRef(fitTrigger);
   const lastAutoFitNonceRef = useRef(0);
   const pendingAutoFitRef = useRef(true);
   const staleViewportRef = useRef<google.maps.LatLngBounds | null>(null);
   const lastSeenViewportRef = useRef<google.maps.LatLngBounds | null>(null);
 
-  // Manage optional Bicycling Layer
-  useEffect(() => {
-    if (!map) return;
-    if (!cyclingLayerRef.current) {
-      cyclingLayerRef.current = new google.maps.BicyclingLayer();
-    }
-    cyclingLayerRef.current.setMap(showCyclingLayer ? map : null);
-
-    return () => {
-      cyclingLayerRef.current?.setMap(null);
-    };
-  }, [map, showCyclingLayer]);
-
-  // Draw crisp cased gradient-colored polylines stored in useRef
+  // Draw crisp cased gradient-colored polylines (solid for routed, dashed for Direct Trail)
   useEffect(() => {
     polylinesRef.current.forEach((p) => p.setMap(null));
     polylinesRef.current = [];
@@ -77,39 +181,81 @@ function RouteOverlaysController({
 
     const created: google.maps.Polyline[] = [];
 
-    // White halo casing beneath the route for crisp legibility on terrain tiles
-    const casing = new google.maps.Polyline({
-      path: trackPoints.map((pt) => ({ lat: pt.lat, lng: pt.lng })),
-      strokeColor: '#FFFFFF',
-      strokeOpacity: 0.92,
-      strokeWeight: 7.5,
-      zIndex: 10,
-      map,
-    });
-    created.push(casing);
+    const emitSpan = (
+      path: google.maps.LatLngLiteral[],
+      color: string,
+      mode: SegmentMode
+    ) => {
+      if (path.length < 2) return;
+      if (mode === 'direct') {
+        created.push(
+          new google.maps.Polyline({
+            path,
+            strokeColor: '#FFFFFF',
+            strokeOpacity: 0.35,
+            strokeWeight: 6,
+            zIndex: 12,
+            map,
+          }),
+          new google.maps.Polyline({
+            path,
+            strokeOpacity: 0,
+            zIndex: 22,
+            map,
+            icons: [
+              {
+                icon: {
+                  path: 'M 0,-1 0,1',
+                  strokeOpacity: 0.98,
+                  scale: 3.3,
+                  strokeColor: color,
+                },
+                offset: '0',
+                repeat: '13px',
+              },
+            ],
+          })
+        );
+      } else {
+        created.push(
+          new google.maps.Polyline({
+            path,
+            strokeColor: '#FFFFFF',
+            strokeOpacity: 0.92,
+            strokeWeight: 7.5,
+            zIndex: 10,
+            map,
+          }),
+          new google.maps.Polyline({
+            path,
+            strokeColor: color,
+            strokeOpacity: 0.96,
+            strokeWeight: 4.5,
+            zIndex: 20,
+            map,
+          })
+        );
+      }
+    };
 
-    // Group contiguous trackpoints sharing the same gradient color band
     let currentColor = getGradeColor(trackPoints[1].gradePercent);
+    let currentMode: SegmentMode = trackPoints[1].segmentMode ?? 'routed';
     let chunk: google.maps.LatLngLiteral[] = [
       { lat: trackPoints[0].lat, lng: trackPoints[0].lng },
     ];
 
     for (let i = 1; i < trackPoints.length; i += 1) {
       const nextColor = getGradeColor(trackPoints[i].gradePercent);
+      const nextMode: SegmentMode = trackPoints[i].segmentMode ?? 'routed';
       const ptLiteral = { lat: trackPoints[i].lat, lng: trackPoints[i].lng };
 
-      if (nextColor !== currentColor && chunk.length >= 2) {
-        created.push(
-          new google.maps.Polyline({
-            path: chunk,
-            strokeColor: currentColor,
-            strokeOpacity: 0.95,
-            strokeWeight: 4.5,
-            zIndex: 20,
-            map,
-          })
-        );
+      if (
+        (nextColor !== currentColor || nextMode !== currentMode) &&
+        chunk.length >= 2
+      ) {
+        emitSpan(chunk, currentColor, currentMode);
         currentColor = nextColor;
+        currentMode = nextMode;
         chunk = [chunk[chunk.length - 1], ptLiteral];
       } else {
         chunk.push(ptLiteral);
@@ -117,16 +263,7 @@ function RouteOverlaysController({
     }
 
     if (chunk.length >= 2) {
-      created.push(
-        new google.maps.Polyline({
-          path: chunk,
-          strokeColor: currentColor,
-          strokeOpacity: 0.95,
-          strokeWeight: 4.5,
-          zIndex: 20,
-          map,
-        })
-      );
+      emitSpan(chunk, currentColor, currentMode);
     }
 
     polylinesRef.current = created;
@@ -137,7 +274,7 @@ function RouteOverlaysController({
     };
   }, [map, trackPoints]);
 
-  // Fit map bounds ONLY on initial load, preset/URL/GPX load, or explicit Fit Route button
+  // Fit map bounds ONLY on initial load, imported/saved route load, or explicit Fit Route button
   useEffect(() => {
     if (autoFitNonce !== lastAutoFitNonceRef.current) {
       lastAutoFitNonceRef.current = autoFitNonce;
@@ -241,14 +378,16 @@ export function RouteMapCanvas({
   selectedClimbIndex,
   hoveredIndex,
   mapType,
-  showCyclingLayer,
   onMapClick,
+  onMapDirectTrail,
   onMarkerDragEnd,
   fitTrigger,
   autoFitNonce,
   userLocation,
   locateTrigger,
 }: RouteMapCanvasProps) {
+  const suppressNextClickUntilRef = useRef(0);
+
   const hoveredPoint =
     hoveredIndex !== null && trackPoints[hoveredIndex]
       ? trackPoints[hoveredIndex]
@@ -266,6 +405,9 @@ export function RouteMapCanvas({
         fullscreenControl={false}
         style={{ width: '100%', height: '100%' }}
         onClick={(ev) => {
+          if (Date.now() < suppressNextClickUntilRef.current) {
+            return;
+          }
           if (ev.detail?.latLng) {
             onMapClick({
               lat: ev.detail.latLng.lat,
@@ -280,12 +422,15 @@ export function RouteMapCanvas({
           userLocation={userLocation}
           locateTrigger={locateTrigger}
         />
+        <MapDirectTrailGestureHelper
+          onMapDirectTrail={onMapDirectTrail}
+          suppressNextClickUntilRef={suppressNextClickUntilRef}
+        />
         <RouteOverlaysController
           trackPoints={trackPoints}
           viewport={viewport}
           climbs={climbs}
           selectedClimbIndex={selectedClimbIndex}
-          showCyclingLayer={showCyclingLayer}
           fitTrigger={fitTrigger}
           autoFitNonce={autoFitNonce}
         />
@@ -305,6 +450,7 @@ export function RouteMapCanvas({
         {waypoints.map((wp, idx) => {
           const isStart = idx === 0;
           const isFinish = idx === waypoints.length - 1 && waypoints.length > 1;
+          const isDirect = idx > 0 && wp.segmentMode === 'direct';
           const badgeLabel = isStart
             ? 'S'
             : isFinish
@@ -316,7 +462,7 @@ export function RouteMapCanvas({
               key={wp.id}
               position={{ lat: wp.lat, lng: wp.lng }}
               draggable={true}
-              title={`${wp.label} (drag to move)`}
+              title={`${wp.label}${isDirect ? ' · Direct Trail' : ''} (drag to move)`}
               onDragEnd={(ev) => {
                 if (ev.latLng) {
                   onMarkerDragEnd(wp.id, {
@@ -333,7 +479,7 @@ export function RouteMapCanvas({
                     : isFinish
                       ? 'bg-[#EA580C] text-white'
                       : 'bg-[#161A17] text-white'
-                }`}
+                } ${isDirect ? 'outline-dashed outline-2 outline-offset-2 outline-[#FB923C]' : ''}`}
               >
                 {badgeLabel}
               </div>

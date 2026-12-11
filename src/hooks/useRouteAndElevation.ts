@@ -7,12 +7,15 @@ import type {
   ParsedGpxImport,
   RouteConfig,
   RouteSummary,
+  SegmentMode,
   Waypoint,
 } from '../types/route';
 import {
   applySmoothingToTrack,
   buildTrackWithMetrics,
   detectClimbSegments,
+  haversineDistanceMeters,
+  interpolateDirectSegment,
   preparePathSamples,
   summarizeTrack,
 } from '../utils/geo';
@@ -74,8 +77,52 @@ async function fetchServerElevation(
 
 function serializeWaypointsKey(waypoints: Waypoint[]): string {
   return waypoints
-    .map((w) => `${w.lat.toFixed(5)},${w.lng.toFixed(5)}`)
+    .map(
+      (w, idx) =>
+        `${w.lat.toFixed(5)},${w.lng.toFixed(5)}:${idx === 0 ? 'routed' : (w.segmentMode ?? 'routed')}`
+    )
     .join('|');
+}
+
+type SegmentPlan =
+  | { kind: 'routed'; stops: Waypoint[] }
+  | { kind: 'direct'; from: Waypoint; to: Waypoint };
+
+function buildSegmentPlans(waypoints: Waypoint[]): SegmentPlan[] {
+  const plans: SegmentPlan[] = [];
+  let idx = 0;
+
+  while (idx < waypoints.length - 1) {
+    const nextStop = waypoints[idx + 1];
+    if (nextStop.segmentMode === 'direct') {
+      plans.push({ kind: 'direct', from: waypoints[idx], to: nextStop });
+      idx += 1;
+    } else {
+      const runStart = idx;
+      let runEnd = idx + 1;
+      while (
+        runEnd + 1 < waypoints.length &&
+        waypoints[runEnd + 1].segmentMode !== 'direct'
+      ) {
+        runEnd += 1;
+      }
+      plans.push({
+        kind: 'routed',
+        stops: waypoints.slice(runStart, runEnd + 1),
+      });
+      idx = runEnd;
+    }
+  }
+
+  return plans;
+}
+
+function measurePolylineMeters(pts: LatLngPoint[]): number {
+  let sum = 0;
+  for (let i = 1; i < pts.length; i += 1) {
+    sum += haversineDistanceMeters(pts[i - 1], pts[i]);
+  }
+  return sum;
 }
 
 export function useRouteAndElevation(
@@ -209,15 +256,16 @@ export function useRouteAndElevation(
     };
   }, [importedGpx]);
 
-  const effectiveWaypoints =
+  const effectiveWaypoints: Waypoint[] =
     config.loopToStart && waypoints.length >= 2
-      ? [...waypoints, waypoints[0]]
+      ? [...waypoints, { ...waypoints[0], id: `${waypoints[0].id}_loop`, segmentMode: 'routed' }]
       : waypoints;
 
+  const normalizedMode = config.travelMode === 'DRIVING' ? 'DRIVING' : 'WALKING';
   const waypointsKey = serializeWaypointsKey(effectiveWaypoints);
   const requestKey =
     !importedGpx && effectiveWaypoints.length >= 2
-      ? `${waypointsKey}::${config.travelMode}::${config.avoidHighways ? 1 : 0}${config.avoidTolls ? 1 : 0}${config.avoidFerries ? 1 : 0}::${config.exportDensity}::${retryCounter}`
+      ? `${waypointsKey}::${normalizedMode}::${config.exportDensity}::${retryCounter}`
       : '';
 
   useEffect(() => {
@@ -236,7 +284,9 @@ export function useRouteAndElevation(
       return;
     }
 
-    if (!routesLib) {
+    const plans = buildSegmentPlans(effectiveWaypoints);
+    const hasRoutedPlan = plans.some((p) => p.kind === 'routed');
+    if (hasRoutedPlan && !routesLib) {
       return;
     }
 
@@ -244,7 +294,6 @@ export function useRouteAndElevation(
       return;
     }
 
-    // Abort any obsolete request for a different route key
     if (inFlightRef.current && inFlightRef.current.key !== requestKey) {
       inFlightRef.current.abortController.abort();
       inFlightRef.current = null;
@@ -267,67 +316,162 @@ export function useRouteAndElevation(
         const execute = async (): Promise<
           RawComputedRoute | { emptyError: string }
         > => {
-          const currentWps =
+          const currentWps: Waypoint[] =
             configRef.current.loopToStart && waypointsRef.current.length >= 2
-              ? [...waypointsRef.current, waypointsRef.current[0]]
+              ? [
+                  ...waypointsRef.current,
+                  {
+                    ...waypointsRef.current[0],
+                    id: `${waypointsRef.current[0].id}_loop`,
+                    segmentMode: 'routed',
+                  },
+                ]
               : waypointsRef.current;
 
-          const origin = { lat: currentWps[0].lat, lng: currentWps[0].lng };
-          const destination = {
-            lat: currentWps[currentWps.length - 1].lat,
-            lng: currentWps[currentWps.length - 1].lng,
-          };
-          const intermediates = currentWps.slice(1, -1).map((wp) => ({
-            location: { lat: wp.lat, lng: wp.lng },
-          }));
+          const segmentPlans = buildSegmentPlans(currentWps);
+          const travelMode: google.maps.TravelModeString =
+            configRef.current.travelMode === 'DRIVING' ? 'DRIVING' : 'WALKING';
 
-          const travelMode = configRef.current
-            .travelMode as google.maps.TravelModeString;
+          const rawSegments: Array<{
+            path: LatLngPoint[];
+            segmentMode: SegmentMode;
+            distanceMeters: number;
+            durationMillis: number;
+          }> = [];
 
-          const request: google.maps.routes.ComputeRoutesRequest = {
-            origin,
-            destination,
-            ...(intermediates.length > 0 ? { intermediates } : {}),
-            travelMode,
-            polylineQuality: 'HIGH_QUALITY',
-            ...(travelMode === 'DRIVING'
-              ? {
-                  routeModifiers: {
-                    avoidHighways: configRef.current.avoidHighways,
-                    avoidTolls: configRef.current.avoidTolls,
-                    avoidFerries: configRef.current.avoidFerries,
-                  },
-                }
-              : {}),
-            fields: ['path', 'distanceMeters', 'durationMillis', 'viewport'],
-          };
+          let mergedViewport: google.maps.LatLngBounds | null =
+            typeof google !== 'undefined' && google.maps?.LatLngBounds
+              ? new google.maps.LatLngBounds()
+              : null;
 
-          const routeResponse = await routesLib.Route.computeRoutes(request);
-          const primaryRoute = routeResponse?.routes?.[0];
-          if (!primaryRoute || !primaryRoute.path || primaryRoute.path.length < 2) {
-            return {
-              emptyError:
-                travelMode === 'BICYCLING'
-                  ? 'No cycling route found between these points. Try adjusting waypoints or switching to Walking or Driving fallback.'
-                  : 'No route found between these waypoints.',
+          for (const plan of segmentPlans) {
+            if (plan.kind === 'direct') {
+              const directPath = interpolateDirectSegment(plan.from, plan.to);
+              const dist = haversineDistanceMeters(plan.from, plan.to);
+              rawSegments.push({
+                path: directPath,
+                segmentMode: 'direct',
+                distanceMeters: dist,
+                durationMillis: 0,
+              });
+              if (mergedViewport) {
+                mergedViewport.extend({ lat: plan.from.lat, lng: plan.from.lng });
+                mergedViewport.extend({ lat: plan.to.lat, lng: plan.to.lng });
+              }
+              continue;
+            }
+
+            if (!routesLib) {
+              return { emptyError: 'Google Maps routing library is still loading.' };
+            }
+
+            const origin = {
+              lat: plan.stops[0].lat,
+              lng: plan.stops[0].lng,
             };
+            const destination = {
+              lat: plan.stops[plan.stops.length - 1].lat,
+              lng: plan.stops[plan.stops.length - 1].lng,
+            };
+            const intermediates = plan.stops.slice(1, -1).map((wp) => ({
+              location: { lat: wp.lat, lng: wp.lng },
+            }));
+
+            const request: google.maps.routes.ComputeRoutesRequest = {
+              origin,
+              destination,
+              ...(intermediates.length > 0 ? { intermediates } : {}),
+              travelMode,
+              polylineQuality: 'HIGH_QUALITY',
+              fields: ['path', 'distanceMeters', 'durationMillis', 'viewport'],
+            };
+
+            const routeResponse = await routesLib.Route.computeRoutes(request);
+            const primaryRoute = routeResponse?.routes?.[0];
+            if (
+              !primaryRoute ||
+              !primaryRoute.path ||
+              primaryRoute.path.length < 2
+            ) {
+              return {
+                emptyError:
+                  'No map route found between stops. Try toggling a stop to Direct Trail (or right-click / hold on the map) to connect off-map paths directly.',
+              };
+            }
+
+            const path = primaryRoute.path.map((pt) => ({
+              lat: pt.lat,
+              lng: pt.lng,
+            }));
+            const segDist =
+              primaryRoute.distanceMeters ?? measurePolylineMeters(path);
+
+            rawSegments.push({
+              path,
+              segmentMode: 'routed',
+              distanceMeters: segDist,
+              durationMillis: primaryRoute.durationMillis ?? 0,
+            });
+
+            if (mergedViewport) {
+              if (primaryRoute.viewport) {
+                mergedViewport.union(primaryRoute.viewport);
+              } else {
+                path.forEach((pt) => mergedViewport?.extend(pt));
+              }
+            }
           }
 
-          const rawPath: LatLngPoint[] = primaryRoute.path.map((pt) => ({
-            lat: pt.lat,
-            lng: pt.lng,
-          }));
+          const totalDistanceMeters = rawSegments.reduce(
+            (sum, s) => sum + s.distanceMeters,
+            0
+          );
+          const totalDurationMillis = rawSegments.reduce(
+            (sum, s) => sum + s.durationMillis,
+            0
+          );
 
           const targetMaxPoints =
             configRef.current.exportDensity === 'high' ? 600 : 360;
-          const sampledLocations = preparePathSamples(rawPath, targetMaxPoints);
+          const totalPathMeters = Math.max(
+            1,
+            rawSegments.reduce((sum, s) => sum + measurePolylineMeters(s.path), 0)
+          );
+
+          const sampledTagged: Array<
+            LatLngPoint & { segmentMode: SegmentMode }
+          > = [];
+
+          rawSegments.forEach((seg, segIdx) => {
+            const segMeters = measurePolylineMeters(seg.path);
+            const segBudget = Math.max(
+              seg.segmentMode === 'direct' ? 4 : 8,
+              Math.round((segMeters / totalPathMeters) * targetMaxPoints)
+            );
+            const sampledSeg = preparePathSamples(seg.path, segBudget);
+            sampledSeg.forEach((pt, ptIdx) => {
+              if (segIdx > 0 && ptIdx === 0) {
+                // Skip seam duplicate; the outgoing point already holds its incoming leg mode
+                return;
+              }
+              sampledTagged.push({
+                lat: pt.lat,
+                lng: pt.lng,
+                segmentMode: seg.segmentMode,
+              });
+            });
+          });
 
           if (!cancelled) {
             setLoadingStage('elevation');
           }
 
           let elevatedPoints: Array<
-            LatLngPoint & { eleMeters: number; resolutionMeters?: number }
+            LatLngPoint & {
+              eleMeters: number;
+              resolutionMeters?: number;
+              segmentMode: SegmentMode;
+            }
           > = [];
 
           const activeEleLib = elevationLibRef.current;
@@ -338,13 +482,17 @@ export function useRouteAndElevation(
               const elevator = new activeEleLib.ElevationService();
               const chunkSize = 300;
               const collected: Array<
-                LatLngPoint & { eleMeters: number; resolutionMeters?: number }
+                LatLngPoint & {
+                  eleMeters: number;
+                  resolutionMeters?: number;
+                  segmentMode: SegmentMode;
+                }
               > = [];
 
-              for (let i = 0; i < sampledLocations.length; i += chunkSize) {
-                const chunk = sampledLocations.slice(i, i + chunkSize);
+              for (let i = 0; i < sampledTagged.length; i += chunkSize) {
+                const chunk = sampledTagged.slice(i, i + chunkSize);
                 const eleResponse = await elevator.getElevationForLocations({
-                  locations: chunk,
+                  locations: chunk.map((c) => ({ lat: c.lat, lng: c.lng })),
                 });
                 const results = eleResponse?.results ?? [];
                 chunk.forEach((coord, idx) => {
@@ -354,6 +502,7 @@ export function useRouteAndElevation(
                     lng: coord.lng,
                     eleMeters: hit?.elevation ?? 0,
                     resolutionMeters: hit?.resolution,
+                    segmentMode: coord.segmentMode,
                   });
                 });
               }
@@ -371,13 +520,14 @@ export function useRouteAndElevation(
           if (!usedGoogleJs) {
             try {
               const elevations = await fetchServerElevation(
-                sampledLocations,
+                sampledTagged.map((c) => ({ lat: c.lat, lng: c.lng })),
                 abortController.signal
               );
-              elevatedPoints = sampledLocations.map((coord, idx) => ({
+              elevatedPoints = sampledTagged.map((coord, idx) => ({
                 lat: coord.lat,
                 lng: coord.lng,
                 eleMeters: elevations[idx] ?? 0,
+                segmentMode: coord.segmentMode,
               }));
             } catch (serverEleErr: unknown) {
               if (
@@ -395,10 +545,11 @@ export function useRouteAndElevation(
                   'Elevation data was temporarily rate-limited; showing flat 2D route. Click Retry to load elevation.'
                 );
               }
-              elevatedPoints = sampledLocations.map((coord) => ({
+              elevatedPoints = sampledTagged.map((coord) => ({
                 lat: coord.lat,
                 lng: coord.lng,
                 eleMeters: 0,
+                segmentMode: coord.segmentMode,
               }));
             }
           }
@@ -406,9 +557,9 @@ export function useRouteAndElevation(
           const baseTrack = buildTrackWithMetrics(elevatedPoints, 'raw');
           return {
             baseTrack,
-            distanceMeters: primaryRoute.distanceMeters ?? 0,
-            durationMillis: primaryRoute.durationMillis ?? 0,
-            viewport: primaryRoute.viewport ?? null,
+            distanceMeters: totalDistanceMeters,
+            durationMillis: totalDurationMillis,
+            viewport: mergedViewport,
             routeKey: requestKey,
           };
         };
@@ -463,7 +614,6 @@ export function useRouteAndElevation(
         });
     };
 
-    // Debounce rapid clicks/drags on an active route while keeping initial load immediate
     if (lastFetchedKeyRef.current !== null && !inFlightRef.current) {
       setIsLoading(true);
       setLoadingStage('routing');
@@ -480,7 +630,6 @@ export function useRouteAndElevation(
     };
   }, [routesLib, requestKey, effectiveWaypoints.length, importedGpx]);
 
-  // Apply elevation smoothing instantaneously in memory whenever user toggles smoothing level
   const data = useMemo<RouteComputationResult | null>(() => {
     if (!rawData) return null;
     const trackPoints = applySmoothingToTrack(

@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import { Download, LocateFixed, Maximize2 } from 'lucide-react';
+import type { User } from 'firebase/auth';
+import {
+  Activity,
+  ChevronUp,
+  Download,
+  LocateFixed,
+  Maximize2,
+  Menu,
+  X,
+} from 'lucide-react';
 import { ElevationProfileChart } from './components/ElevationProfileChart';
 import { GpxExportModal } from './components/GpxExportModal';
 import { RouteMapCanvas } from './components/RouteMapCanvas';
@@ -9,6 +18,17 @@ import {
   type WorkbenchTab,
 } from './components/RouteWorkbench';
 import { useRouteAndElevation } from './hooks/useRouteAndElevation';
+import {
+  deleteDriveRoutePair,
+  DriveAuthExpiredError,
+  getAccessToken,
+  googleSignIn,
+  initAuth,
+  listDriveRoutes,
+  logout,
+  sanitizeRouteBaseName,
+  saveRoutePairToDrive,
+} from './services/googleDrive';
 import type {
   LatLngPoint,
   ParsedGpxImport,
@@ -17,6 +37,8 @@ import type {
   SupportedTravelMode,
   Waypoint,
 } from './types/route';
+import { formatDistance, formatElevation } from './utils/geo';
+import { buildGpx11String } from './utils/gpx';
 
 declare global {
   interface Window {
@@ -28,13 +50,10 @@ declare global {
 const MAPS_API_KEY =
   window.__MAPS_API_KEY__ ||
   (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string);
-const SAVED_ROUTES_KEY = 'velotrace_saved_routes_v1';
+const LEGACY_SAVED_ROUTES_KEY = 'velotrace_saved_routes_v1';
 
 const DEFAULT_CONFIG: RouteConfig = {
-  travelMode: 'BICYCLING',
-  avoidHighways: false,
-  avoidTolls: false,
-  avoidFerries: false,
+  travelMode: 'WALKING',
   loopToStart: false,
   unitSystem: 'metric',
   exportDensity: 'standard',
@@ -47,9 +66,9 @@ function makeId(prefix: string): string {
     .slice(2, 7)}`;
 }
 
-function loadSavedRoutes(): SavedRoute[] {
+function loadLegacyLocalRoutes(): SavedRoute[] {
   try {
-    const raw = window.localStorage.getItem(SAVED_ROUTES_KEY);
+    const raw = window.localStorage.getItem(LEGACY_SAVED_ROUTES_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -58,16 +77,37 @@ function loadSavedRoutes(): SavedRoute[] {
   }
 }
 
+type PendingDriveModal =
+  | {
+      kind: 'overwrite';
+      existingRoute: SavedRoute;
+      routePayload: SavedRoute;
+      gpxXml: string;
+    }
+  | {
+      kind: 'delete';
+      route: SavedRoute;
+    };
+
+const NAV_ITEMS: ReadonlyArray<{ id: WorkbenchTab; label: string }> = [
+  { id: 'builder', label: 'Route Builder' },
+  { id: 'import', label: 'Import URL' },
+  { id: 'climbs', label: 'Climbs' },
+  { id: 'saved', label: 'Saved' },
+];
+
 function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
   const [activeTab, setActiveTab] = useState<WorkbenchTab>('builder');
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+  const [isMobileElevationOpen, setIsMobileElevationOpen] = useState(false);
+
   const [routeName, setRouteName] = useState('Untitled Cycling Route');
   const [waypoints, setWaypoints] = useState<Waypoint[]>([]);
   const [importedGpx, setImportedGpx] = useState<ParsedGpxImport | null>(null);
   const [config, setConfig] = useState<RouteConfig>(DEFAULT_CONFIG);
-  const [mapType, setMapType] = useState<'terrain' | 'roadmap' | 'satellite'>(
-    'terrain'
+  const [mapType, setMapType] = useState<'satellite' | 'terrain' | 'roadmap'>(
+    'satellite'
   );
-  const [showCyclingLayer, setShowCyclingLayer] = useState(true);
   const [selectedClimbIndex, setSelectedClimbIndex] = useState<number | null>(
     null
   );
@@ -79,8 +119,22 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
   const [userLocation, setUserLocation] = useState<LatLngPoint | null>(null);
   const [locateTrigger, setLocateTrigger] = useState(0);
   const [isExportOpen, setIsExportOpen] = useState(false);
-  const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>(loadSavedRoutes);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Google Drive Auth & Routes state
+  const [driveUser, setDriveUser] = useState<User | null>(null);
+  const [needsDriveAuth, setNeedsDriveAuth] = useState(true);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [driveRoutes, setDriveRoutes] = useState<SavedRoute[]>([]);
+  const [isLoadingDriveRoutes, setIsLoadingDriveRoutes] = useState(false);
+  const [driveError, setDriveError] = useState<string | null>(null);
+  const [isSavingToDrive, setIsSavingToDrive] = useState(false);
+  const [pendingDriveModal, setPendingDriveModal] =
+    useState<PendingDriveModal | null>(null);
+  const [isExecutingDriveModal, setIsExecutingDriveModal] = useState(false);
+  const [localLegacyRoutes, setLocalLegacyRoutes] = useState<SavedRoute[]>(
+    loadLegacyLocalRoutes
+  );
 
   const waypointsLenRef = useRef(0);
   waypointsLenRef.current = waypoints.length;
@@ -95,8 +149,86 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
     setToastMessage(msg);
     window.setTimeout(() => {
       setToastMessage((curr) => (curr === msg ? null : curr));
-    }, 2600);
+    }, 2800);
   }, []);
+
+  const fetchDriveRoutesWithToken = useCallback(async (token: string) => {
+    setIsLoadingDriveRoutes(true);
+    setDriveError(null);
+    try {
+      const items = await listDriveRoutes(token);
+      setDriveRoutes(items);
+    } catch (err: unknown) {
+      if (err instanceof DriveAuthExpiredError) {
+        setNeedsDriveAuth(true);
+        setDriveError(err.message);
+      } else {
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load routes from Google Drive.'
+        );
+      }
+    } finally {
+      setIsLoadingDriveRoutes(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = initAuth(
+      (user, token) => {
+        setDriveUser(user);
+        setNeedsDriveAuth(false);
+        void fetchDriveRoutesWithToken(token);
+      },
+      (user) => {
+        setDriveUser(user);
+        setNeedsDriveAuth(true);
+        if (!user) {
+          setDriveRoutes([]);
+        }
+      }
+    );
+    return () => unsubscribe();
+  }, [fetchDriveRoutesWithToken]);
+
+  const handleGoogleSignIn = useCallback(async (): Promise<string | null> => {
+    setIsSigningIn(true);
+    setDriveError(null);
+    try {
+      const { user, accessToken } = await googleSignIn();
+      setDriveUser(user);
+      setNeedsDriveAuth(false);
+      await fetchDriveRoutesWithToken(accessToken);
+      return accessToken;
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Google Sign-In was canceled.';
+      setDriveError(msg);
+      showToast('Google Drive sign-in canceled or failed.');
+      return null;
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [fetchDriveRoutesWithToken, showToast]);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    await logout();
+    setDriveUser(null);
+    setNeedsDriveAuth(true);
+    setDriveRoutes([]);
+    setDriveError(null);
+    showToast('Signed out of Google Drive.');
+  }, [showToast]);
+
+  const handleRefreshDriveRoutes = useCallback(() => {
+    const token = getAccessToken();
+    if (!token) {
+      setNeedsDriveAuth(true);
+      return;
+    }
+    void fetchDriveRoutesWithToken(token);
+  }, [fetchDriveRoutesWithToken]);
 
   const requestUserLocation = useCallback(
     (manualTrigger: boolean) => {
@@ -132,15 +264,6 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
     requestUserLocation(false);
   }, [requestUserLocation]);
 
-  const persistSavedRoutes = useCallback((next: SavedRoute[]) => {
-    setSavedRoutes(next);
-    try {
-      window.localStorage.setItem(SAVED_ROUTES_KEY, JSON.stringify(next));
-    } catch (err) {
-      console.error('Failed to save route history:', err);
-    }
-  }, []);
-
   const handleAddWaypoint = useCallback((wp: Omit<Waypoint, 'id'>) => {
     setImportedGpx(null);
     setSelectedClimbIndex(null);
@@ -159,11 +282,49 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
           lat: coords.lat,
           lng: coords.lng,
           source: 'map-click',
+          segmentMode: 'routed',
         },
       ]);
     },
     [importedGpx]
   );
+
+  const handleMapDirectTrail = useCallback(
+    (coords: LatLngPoint) => {
+      if (importedGpx) return;
+      setSelectedClimbIndex(null);
+      setWaypoints((prev) => {
+        const isFirst = prev.length === 0;
+        const nextWp: Waypoint = {
+          id: makeId('wp'),
+          label: isFirst ? 'Pin 1' : `Direct ${prev.length + 1}`,
+          lat: coords.lat,
+          lng: coords.lng,
+          source: 'map-click',
+          segmentMode: isFirst ? 'routed' : 'direct',
+        };
+        return [...prev, nextWp];
+      });
+      showToast(
+        waypointsLenRef.current === 0
+          ? 'Dropped start pin.'
+          : 'Dropped Direct Trail straight-line stop.'
+      );
+    },
+    [importedGpx, showToast]
+  );
+
+  const handleToggleWaypointSegmentMode = useCallback((id: string) => {
+    setImportedGpx(null);
+    setSelectedClimbIndex(null);
+    setWaypoints((prev) =>
+      prev.map((wp, idx) => {
+        if (wp.id !== id || idx === 0) return wp;
+        const nextMode = wp.segmentMode === 'direct' ? 'routed' : 'direct';
+        return { ...wp, segmentMode: nextMode };
+      })
+    );
+  }, []);
 
   const handleMarkerDragEnd = useCallback(
     (id: string, coords: LatLngPoint) => {
@@ -181,7 +342,13 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
   const handleRemoveWaypoint = useCallback((id: string) => {
     setImportedGpx(null);
     setSelectedClimbIndex(null);
-    setWaypoints((prev) => prev.filter((wp) => wp.id !== id));
+    setWaypoints((prev) => {
+      const filtered = prev.filter((wp) => wp.id !== id);
+      if (filtered.length > 0 && filtered[0].segmentMode === 'direct') {
+        filtered[0] = { ...filtered[0], segmentMode: 'routed' };
+      }
+      return filtered;
+    });
   }, []);
 
   const handleMoveWaypoint = useCallback(
@@ -194,6 +361,9 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
         const copy = [...prev];
         const [item] = copy.splice(index, 1);
         copy.splice(target, 0, item);
+        if (copy.length > 0 && copy[0].segmentMode === 'direct') {
+          copy[0] = { ...copy[0], segmentMode: 'routed' };
+        }
         return copy;
       });
     },
@@ -203,7 +373,17 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
   const handleReverseWaypoints = useCallback(() => {
     setImportedGpx(null);
     setSelectedClimbIndex(null);
-    setWaypoints((prev) => [...prev].reverse());
+    setWaypoints((prev) => {
+      if (prev.length < 2) return prev;
+      const edgeModes = prev
+        .slice(1)
+        .map((w) => w.segmentMode ?? 'routed')
+        .reverse();
+      return [...prev].reverse().map((wp, idx) => ({
+        ...wp,
+        segmentMode: idx === 0 ? 'routed' : edgeModes[idx - 1],
+      }));
+    });
   }, []);
 
   const handleClearWaypoints = useCallback(() => {
@@ -231,12 +411,13 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
           lat: w.lat,
           lng: w.lng,
           source: 'url-import',
+          segmentMode: 'routed',
         }))
       );
       if (mode) {
         setConfig((prev) => ({
           ...prev,
-          travelMode: mode,
+          travelMode: mode === 'DRIVING' ? 'DRIVING' : 'WALKING',
           loopToStart: false,
         }));
       }
@@ -271,33 +452,102 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
     setConfig((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  const saveRouteSnapshot = useCallback(
-    (explicitName?: string) => {
-      if (!data || waypoints.length < 2) return;
-      const finalName =
-        (explicitName ?? routeName).trim() || 'VeloTrace Route';
-      const entry: SavedRoute = {
-        id: makeId('route'),
-        name: finalName,
-        createdAt: new Date().toISOString(),
-        waypoints,
-        config,
-        summary: data.summary,
-      };
-      const next = [entry, ...savedRoutes.slice(0, 19)];
-      persistSavedRoutes(next);
-      showToast(`Saved "${finalName}" to local library.`);
+  const performSaveToDrive = useCallback(
+    async (
+      token: string,
+      routePayload: SavedRoute,
+      gpxXml: string,
+      overwriteExisting?: { driveFileId: string; driveGpxFileId?: string }
+    ) => {
+      setIsSavingToDrive(true);
+      setDriveError(null);
+      try {
+        const saved = await saveRoutePairToDrive({
+          token,
+          route: routePayload,
+          gpxXml,
+          overwriteExisting,
+        });
+        setDriveRoutes((prev) => {
+          const without = prev.filter((r) => r.driveFileId !== saved.driveFileId);
+          return [saved, ...without];
+        });
+        showToast(`Saved "${saved.name}" (.gpx + .json) to Google Drive.`);
+      } catch (err: unknown) {
+        if (err instanceof DriveAuthExpiredError) {
+          setNeedsDriveAuth(true);
+          setDriveError(err.message);
+          showToast('Google Drive session expired. Please sign in again.');
+        } else {
+          const msg =
+            err instanceof Error ? err.message : 'Failed to save to Google Drive.';
+          setDriveError(msg);
+          showToast(msg);
+        }
+      } finally {
+        setIsSavingToDrive(false);
+      }
     },
-    [
-      data,
-      waypoints,
-      routeName,
-      config,
-      savedRoutes,
-      persistSavedRoutes,
-      showToast,
-    ]
+    [showToast]
   );
+
+  const handleSaveCurrentRoute = useCallback(async () => {
+    if (!data || waypoints.length < 2) return;
+
+    let token = getAccessToken();
+    if (!token) {
+      token = await handleGoogleSignIn();
+      if (!token) return;
+    }
+
+    const finalName = routeName.trim() || 'VeloTrace Route';
+    const routePayload: SavedRoute = {
+      id: makeId('route'),
+      name: finalName,
+      createdAt: new Date().toISOString(),
+      waypoints,
+      config,
+      summary: data.summary,
+    };
+
+    const gpxXml = buildGpx11String({
+      routeName: finalName,
+      waypoints,
+      trackPoints: data.trackPoints,
+      includeWaypoints: true,
+      travelMode: config.travelMode,
+    });
+
+    const targetSlug = sanitizeRouteBaseName(finalName);
+    const existingMatch = driveRoutes.find(
+      (r) => sanitizeRouteBaseName(r.name) === targetSlug
+    );
+
+    if (existingMatch && existingMatch.driveFileId) {
+      // Explicit confirmation required before overwriting existing Drive files
+      setPendingDriveModal({
+        kind: 'overwrite',
+        existingRoute: existingMatch,
+        routePayload: {
+          ...routePayload,
+          id: existingMatch.id,
+          createdAt: existingMatch.createdAt,
+        },
+        gpxXml,
+      });
+      return;
+    }
+
+    await performSaveToDrive(token, routePayload, gpxXml);
+  }, [
+    data,
+    waypoints,
+    routeName,
+    config,
+    driveRoutes,
+    handleGoogleSignIn,
+    performSaveToDrive,
+  ]);
 
   const handleLoadSavedRoute = useCallback((saved: SavedRoute) => {
     setImportedGpx(null);
@@ -305,36 +555,135 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
     setHoveredPointIndex(null);
     setRouteName(saved.name);
     setWaypoints(saved.waypoints);
+    const normalizedMode: SupportedTravelMode =
+      (saved.config as { travelMode?: string }).travelMode === 'DRIVING'
+        ? 'DRIVING'
+        : 'WALKING';
     setConfig({
       ...DEFAULT_CONFIG,
       ...saved.config,
+      travelMode: normalizedMode,
     });
     setAutoFitNonce((n) => n + 1);
     setActiveTab('builder');
   }, []);
 
-  const handleDeleteSavedRoute = useCallback(
-    (id: string) => {
-      persistSavedRoutes(savedRoutes.filter((r) => r.id !== id));
+  const handleDeleteLocalLegacyRoute = useCallback((id: string) => {
+    setLocalLegacyRoutes((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      try {
+        window.localStorage.setItem(
+          LEGACY_SAVED_ROUTES_KEY,
+          JSON.stringify(next)
+        );
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+  }, []);
+
+  const handleConfirmOverwrite = useCallback(
+    async (asNewCopy: boolean) => {
+      if (!pendingDriveModal || pendingDriveModal.kind !== 'overwrite') return;
+      const token = getAccessToken();
+      if (!token) {
+        setPendingDriveModal(null);
+        setNeedsDriveAuth(true);
+        return;
+      }
+
+      setIsExecutingDriveModal(true);
+      try {
+        if (asNewCopy) {
+          const stamp = new Date().toISOString().slice(11, 16).replace(':', '');
+          const copyName = `${pendingDriveModal.routePayload.name} (${stamp})`;
+          const copyPayload: SavedRoute = {
+            ...pendingDriveModal.routePayload,
+            id: makeId('route'),
+            name: copyName,
+            createdAt: new Date().toISOString(),
+          };
+          const copyGpx = buildGpx11String({
+            routeName: copyName,
+            waypoints: copyPayload.waypoints,
+            trackPoints: data?.trackPoints ?? [],
+            includeWaypoints: true,
+            travelMode: copyPayload.config.travelMode,
+          });
+          await performSaveToDrive(token, copyPayload, copyGpx);
+        } else {
+          await performSaveToDrive(
+            token,
+            pendingDriveModal.routePayload,
+            pendingDriveModal.gpxXml,
+            {
+              driveFileId: pendingDriveModal.existingRoute.driveFileId!,
+              driveGpxFileId: pendingDriveModal.existingRoute.driveGpxFileId,
+            }
+          );
+        }
+        setPendingDriveModal(null);
+      } finally {
+        setIsExecutingDriveModal(false);
+      }
     },
-    [savedRoutes, persistSavedRoutes]
+    [pendingDriveModal, data?.trackPoints, performSaveToDrive]
   );
+
+  const handleConfirmDeleteDrive = useCallback(async () => {
+    if (!pendingDriveModal || pendingDriveModal.kind !== 'delete') return;
+    const token = getAccessToken();
+    if (!token) {
+      setPendingDriveModal(null);
+      setNeedsDriveAuth(true);
+      return;
+    }
+
+    setIsExecutingDriveModal(true);
+    try {
+      await deleteDriveRoutePair(token, pendingDriveModal.route);
+      setDriveRoutes((prev) =>
+        prev.filter(
+          (r) => r.driveFileId !== pendingDriveModal.route.driveFileId
+        )
+      );
+      showToast(
+        `Deleted "${pendingDriveModal.route.name}" from Google Drive.`
+      );
+      setPendingDriveModal(null);
+    } catch (err: unknown) {
+      if (err instanceof DriveAuthExpiredError) {
+        setNeedsDriveAuth(true);
+        setDriveError(err.message);
+      } else {
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to delete route from Google Drive.'
+        );
+      }
+      setPendingDriveModal(null);
+    } finally {
+      setIsExecutingDriveModal(false);
+    }
+  }, [pendingDriveModal, showToast]);
 
   const trackPoints = data?.trackPoints ?? [];
   const climbs = data?.climbs ?? [];
   const summary = data?.summary ?? null;
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-topo-canvas text-topo-ink overflow-hidden">
+    <div className="min-h-dvh lg:h-dvh w-full flex flex-col bg-topo-canvas text-topo-ink lg:overflow-hidden">
       {quotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+        <div className="bg-amber-50 dark:bg-amber-950/60 border-b border-amber-200 dark:border-amber-900/60 text-amber-900 dark:text-amber-100 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
             Google Maps Platform quota reached. If you are the app owner, visit{' '}
             <a
               href="https://developers.google.com/maps/documentation/javascript/usage-and-billing"
               target="_blank"
               rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
+              className="underline font-semibold text-amber-950 dark:text-amber-50"
             >
               maps developer site
             </a>{' '}
@@ -343,35 +692,52 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
         </div>
       )}
 
-      {/* Three-Zone Top Bar Contract */}
-      <header className="h-14 shrink-0 bg-white border-b border-topo-border px-4 lg:px-6 flex items-center justify-between gap-8">
-        <button
-          type="button"
-          onClick={() => setActiveTab('builder')}
-          className="font-display text-lg font-bold tracking-tight text-topo-ink whitespace-nowrap shrink-0"
-        >
-          VeloTrace
-        </button>
+      {/* Header: [☰ + VeloTrace] on mobile; 3-zone [Brand — Nav — Export GPX] on desktop */}
+      <header className="h-14 shrink-0 bg-topo-surface border-b border-topo-border px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-4 lg:gap-8 relative z-30">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setIsMobileNavOpen((open) => !open)}
+            className="lg:hidden min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center rounded-md text-topo-ink hover:bg-topo-canvas transition-colors"
+            aria-label={
+              isMobileNavOpen
+                ? 'Close navigation menu'
+                : 'Open navigation menu'
+            }
+            aria-expanded={isMobileNavOpen}
+          >
+            {isMobileNavOpen ? (
+              <X className="w-5 h-5" />
+            ) : (
+              <Menu className="w-5 h-5" />
+            )}
+          </button>
 
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('builder');
+              setIsMobileNavOpen(false);
+            }}
+            className="font-display text-lg font-bold tracking-tight text-topo-ink whitespace-nowrap shrink-0"
+          >
+            VeloTrace
+          </button>
+        </div>
+
+        {/* Desktop navigation links */}
         <nav
           aria-label="Workspace sections"
-          className="flex items-center gap-5 md:gap-7 overflow-x-auto"
+          className="hidden lg:flex items-center gap-7"
         >
-          {(
-            [
-              { id: 'builder', label: 'Route Builder' },
-              { id: 'import', label: 'Import URL' },
-              { id: 'climbs', label: 'Climbs' },
-              { id: 'saved', label: 'Saved' },
-            ] as const
-          ).map((item) => {
+          {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`py-4 text-xs md:text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                className={`py-4 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'border-trail-accent text-topo-ink'
                     : 'border-transparent text-topo-muted hover:text-topo-ink'
@@ -388,7 +754,7 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
             type="button"
             disabled={trackPoints.length < 2 || isLoading}
             onClick={() => setIsExportOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-trail-accent hover:bg-trail-accent-hover disabled:opacity-45 rounded-md transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-trail-accent hover:bg-trail-accent-hover disabled:opacity-45 rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
           >
             <Download className="w-3.5 h-3.5" />
             Export GPX
@@ -396,10 +762,58 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
         </div>
       </header>
 
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+      {/* Mobile hamburger drawer menu */}
+      {isMobileNavOpen && (
+        <div className="lg:hidden relative z-30">
+          <div
+            className="fixed inset-0 top-14 bg-black/35 z-20"
+            onClick={() => setIsMobileNavOpen(false)}
+          />
+          <nav
+            aria-label="Mobile workspace sections"
+            className="relative z-30 bg-topo-surface border-b border-topo-border shadow-lg px-3 py-2 flex flex-col gap-1"
+          >
+            {NAV_ITEMS.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setIsMobileNavOpen(false);
+                  }}
+                  className={`w-full text-left px-3 py-2.5 min-h-[44px] rounded-md text-sm font-medium transition-colors flex items-center justify-between ${
+                    isActive
+                      ? 'bg-topo-canvas text-trail-accent font-semibold'
+                      : 'text-topo-ink hover:bg-topo-canvas'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {item.id === 'climbs' && climbs.length > 0 && (
+                    <span className="text-xs font-mono tabular-nums text-topo-muted">
+                      {climbs.length}
+                    </span>
+                  )}
+                  {item.id === 'saved' && driveRoutes.length > 0 && (
+                    <span className="text-xs font-mono tabular-nums text-topo-muted">
+                      {driveRoutes.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      )}
+
+      {/* Workspace Body: Map on Top on Mobile (< lg), Workbench Sidebar Left + Map/Chart Right on Desktop (lg:) */}
+      <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 lg:overflow-hidden">
         <RouteWorkbench
           activeTab={activeTab}
           onTabChange={setActiveTab}
+          routeName={routeName}
+          onRouteNameChange={setRouteName}
           waypoints={waypoints}
           isGpxMode={Boolean(importedGpx)}
           onExitGpxMode={handleExitGpxMode}
@@ -407,27 +821,39 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
           onAddWaypoint={handleAddWaypoint}
           onRemoveWaypoint={handleRemoveWaypoint}
           onMoveWaypoint={handleMoveWaypoint}
+          onToggleWaypointSegmentMode={handleToggleWaypointSegmentMode}
           onReverseWaypoints={handleReverseWaypoints}
           onClearWaypoints={handleClearWaypoints}
           onImportWaypoints={handleImportWaypoints}
           config={config}
           onConfigChange={handleConfigChange}
-          showCyclingLayer={showCyclingLayer}
-          onToggleCyclingLayer={() => setShowCyclingLayer((s) => !s)}
           climbs={climbs}
           selectedClimbIndex={selectedClimbIndex}
           onSelectClimb={setSelectedClimbIndex}
-          savedRoutes={savedRoutes}
+          driveUserEmail={driveUser?.email ?? null}
+          needsDriveAuth={needsDriveAuth}
+          isSigningIn={isSigningIn}
+          onGoogleSignIn={() => void handleGoogleSignIn()}
+          onGoogleSignOut={() => void handleGoogleSignOut()}
+          driveRoutes={driveRoutes}
+          isLoadingDriveRoutes={isLoadingDriveRoutes}
+          driveError={driveError}
+          onRefreshDriveRoutes={handleRefreshDriveRoutes}
+          localLegacyRoutes={localLegacyRoutes}
+          isSavingToDrive={isSavingToDrive}
+          onSaveCurrentRoute={() => void handleSaveCurrentRoute()}
           onLoadSavedRoute={handleLoadSavedRoute}
-          onDeleteSavedRoute={handleDeleteSavedRoute}
-          onSaveCurrentRoute={() => saveRouteSnapshot()}
+          onRequestDeleteDriveRoute={(route) =>
+            setPendingDriveModal({ kind: 'delete', route })
+          }
+          onDeleteLocalLegacyRoute={handleDeleteLocalLegacyRoute}
           currentSummary={summary}
           routeError={error}
           onRetryRoute={retry}
         />
 
-        <main className="flex-1 min-w-0 min-h-0 flex flex-col">
-          <div className="flex-1 min-h-[300px] relative">
+        <main className="order-1 lg:order-2 shrink-0 lg:shrink lg:flex-1 lg:min-w-0 lg:min-h-0 flex flex-col">
+          <div className="h-[44dvh] min-h-[260px] lg:h-auto lg:flex-1 lg:min-h-[300px] relative">
             <RouteMapCanvas
               waypoints={waypoints}
               trackPoints={trackPoints}
@@ -436,8 +862,8 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
               selectedClimbIndex={selectedClimbIndex}
               hoveredIndex={hoveredPointIndex}
               mapType={mapType}
-              showCyclingLayer={showCyclingLayer}
               onMapClick={handleMapClick}
+              onMapDirectTrail={handleMapDirectTrail}
               onMarkerDragEnd={handleMarkerDragEnd}
               fitTrigger={fitTrigger}
               autoFitNonce={autoFitNonce}
@@ -446,15 +872,15 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
             />
 
             <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
-              <div className="flex items-center gap-0.5 p-1 bg-white/95 backdrop-blur-xs border border-topo-border rounded-md shadow-sm">
-                {(['terrain', 'roadmap', 'satellite'] as const).map((type) => (
+              <div className="flex items-center gap-0.5 p-1 bg-topo-surface/95 backdrop-blur-xs border border-topo-border rounded-md shadow-sm">
+                {(['satellite', 'terrain', 'roadmap'] as const).map((type) => (
                   <button
                     key={type}
                     type="button"
                     onClick={() => setMapType(type)}
                     className={`px-2.5 py-1 text-[11px] font-medium capitalize rounded transition-colors whitespace-nowrap ${
                       mapType === type
-                        ? 'bg-topo-ink text-white'
+                        ? 'bg-topo-ink text-topo-canvas'
                         : 'text-topo-muted hover:text-topo-ink'
                     }`}
                   >
@@ -466,7 +892,7 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
               <button
                 type="button"
                 onClick={() => requestUserLocation(true)}
-                className="p-2 bg-white/95 backdrop-blur-xs border border-topo-border rounded-md shadow-sm text-topo-ink hover:bg-topo-canvas transition-colors"
+                className="p-2 bg-topo-surface/95 backdrop-blur-xs border border-topo-border rounded-md shadow-sm text-topo-ink hover:bg-topo-canvas transition-colors"
                 title="Center on my current location"
                 aria-label="Center on my current location"
               >
@@ -477,7 +903,7 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
                 <button
                   type="button"
                   onClick={() => setFitTrigger((c) => c + 1)}
-                  className="p-2 bg-white/95 backdrop-blur-xs border border-topo-border rounded-md shadow-sm text-topo-ink hover:bg-topo-canvas transition-colors"
+                  className="p-2 bg-topo-surface/95 backdrop-blur-xs border border-topo-border rounded-md shadow-sm text-topo-ink hover:bg-topo-canvas transition-colors"
                   title="Fit route to screen"
                   aria-label="Fit route to screen"
                 >
@@ -487,26 +913,245 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
             </div>
 
             {toastMessage && (
-              <div className="absolute bottom-3 left-3 z-20 px-3.5 py-2 bg-topo-ink text-white text-xs font-medium rounded-md shadow-md">
+              <div className="absolute bottom-3 left-3 z-20 px-3.5 py-2 bg-topo-ink text-topo-canvas text-xs font-medium rounded-md shadow-md">
                 {toastMessage}
               </div>
             )}
           </div>
 
-          <ElevationProfileChart
-            trackPoints={trackPoints}
-            summary={summary}
-            climbs={climbs}
-            unitSystem={config.unitSystem}
-            elevationSmoothing={config.elevationSmoothing}
-            isLoading={isLoading}
-            loadingStage={loadingStage}
-            selectedClimbIndex={selectedClimbIndex}
-            hoveredIndex={hoveredPointIndex}
-            onHoverPoint={setHoveredPointIndex}
-          />
+          {/* Mobile-only Elevation Profile trigger section */}
+          <div className="lg:hidden bg-topo-surface border-t border-topo-border px-4 py-3 space-y-2">
+            <h2 className="font-display text-base font-bold text-topo-ink">
+              Elevation Profile
+            </h2>
+            <button
+              type="button"
+              onClick={() => setIsMobileElevationOpen(true)}
+              className="w-full min-h-[46px] px-3.5 py-2.5 rounded-md border border-topo-border bg-topo-canvas hover:border-trail-accent flex items-center justify-between gap-3 text-left transition-colors"
+            >
+              <div className="min-w-0 flex items-center gap-2.5">
+                <Activity className="w-4 h-4 text-trail-accent shrink-0" />
+                {summary && trackPoints.length > 0 ? (
+                  <span className="text-xs font-mono tabular-nums text-topo-ink truncate">
+                    {formatDistance(summary.distanceMeters, config.unitSystem)}
+                    {' · +'}
+                    {formatElevation(
+                      summary.elevationGainMeters,
+                      config.unitSystem
+                    )}
+                    {' · Max '}
+                    {summary.maxGradePercent.toFixed(1)}%
+                  </span>
+                ) : (
+                  <span className="text-xs text-topo-muted truncate">
+                    {isLoading
+                      ? loadingStage === 'elevation'
+                        ? 'Sampling terrain elevation...'
+                        : 'Computing route geometry...'
+                      : 'Add 2 stops to view elevation chart'}
+                  </span>
+                )}
+              </div>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-trail-accent whitespace-nowrap shrink-0">
+                Open Chart
+                <ChevronUp className="w-4 h-4" />
+              </span>
+            </button>
+          </div>
+
+          {/* Desktop-only docked Elevation Profile */}
+          <div className="hidden lg:block">
+            <ElevationProfileChart
+              variant="docked"
+              trackPoints={trackPoints}
+              summary={summary}
+              climbs={climbs}
+              unitSystem={config.unitSystem}
+              elevationSmoothing={config.elevationSmoothing}
+              isLoading={isLoading}
+              loadingStage={loadingStage}
+              selectedClimbIndex={selectedClimbIndex}
+              hoveredIndex={hoveredPointIndex}
+              onHoverPoint={setHoveredPointIndex}
+            />
+          </div>
         </main>
       </div>
+
+      {/* Mobile Slide-Up Interactive Elevation Overlay Sheet */}
+      {isMobileElevationOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mobile-elevation-sheet-title"
+        >
+          <div
+            className="fixed inset-0 bg-black/55 backdrop-blur-[1px]"
+            onClick={() => {
+              setIsMobileElevationOpen(false);
+              setHoveredPointIndex(null);
+            }}
+          />
+          <div className="relative z-10 w-full max-h-[82dvh] bg-topo-surface border-t border-topo-border rounded-t-2xl rounded-b-none shadow-2xl flex flex-col pb-[env(safe-area-inset-bottom)]">
+            <div className="w-10 h-1 bg-topo-border rounded-full mx-auto mt-2.5 mb-1 shrink-0" />
+            <div className="px-4 py-2.5 border-b border-topo-border flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <h2
+                  id="mobile-elevation-sheet-title"
+                  className="font-display text-sm font-bold text-topo-ink"
+                >
+                  Elevation Profile
+                </h2>
+                <p className="text-[11px] text-topo-muted truncate">
+                  {routeName} · Drag finger across chart to inspect gradient
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileElevationOpen(false);
+                  setHoveredPointIndex(null);
+                }}
+                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-md text-topo-muted hover:text-topo-ink hover:bg-topo-canvas transition-colors"
+                aria-label="Close elevation profile"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto">
+              <ElevationProfileChart
+                variant="sheet"
+                trackPoints={trackPoints}
+                summary={summary}
+                climbs={climbs}
+                unitSystem={config.unitSystem}
+                elevationSmoothing={config.elevationSmoothing}
+                isLoading={isLoading}
+                loadingStage={loadingStage}
+                selectedClimbIndex={selectedClimbIndex}
+                hoveredIndex={hoveredPointIndex}
+                onHoverPoint={setHoveredPointIndex}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Modal for Google Drive Overwrite or Delete */}
+      {pendingDriveModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[1px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="drive-confirm-title"
+        >
+          <div className="bg-topo-surface border border-topo-border rounded-lg w-full max-w-md shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-topo-border">
+              <h2
+                id="drive-confirm-title"
+                className="font-display text-base font-bold text-topo-ink"
+              >
+                {pendingDriveModal.kind === 'overwrite'
+                  ? `Overwrite "${pendingDriveModal.existingRoute.name}" in Google Drive?`
+                  : `Delete "${pendingDriveModal.route.name}" from Google Drive?`}
+              </h2>
+            </div>
+
+            <div className="p-5 text-xs text-topo-muted leading-relaxed space-y-2">
+              {pendingDriveModal.kind === 'overwrite' ? (
+                <>
+                  <p>
+                    A route named{' '}
+                    <span className="font-semibold text-topo-ink">
+                      {pendingDriveModal.existingRoute.name}
+                    </span>{' '}
+                    already exists in your{' '}
+                    <span className="font-medium text-topo-ink">
+                      VeloTrace Routes
+                    </span>{' '}
+                    folder.
+                  </p>
+                  <p>
+                    Overwriting will update both{' '}
+                    <span className="font-mono text-topo-ink">
+                      {sanitizeRouteBaseName(
+                        pendingDriveModal.existingRoute.name
+                      )}
+                      .json
+                    </span>{' '}
+                    and{' '}
+                    <span className="font-mono text-topo-ink">
+                      {sanitizeRouteBaseName(
+                        pendingDriveModal.existingRoute.name
+                      )}
+                      .gpx
+                    </span>
+                    .
+                  </p>
+                </>
+              ) : (
+                <p>
+                  This will remove{' '}
+                  <span className="font-mono text-topo-ink">
+                    {sanitizeRouteBaseName(pendingDriveModal.route.name)}.json
+                  </span>{' '}
+                  and{' '}
+                  <span className="font-mono text-topo-ink">
+                    {sanitizeRouteBaseName(pendingDriveModal.route.name)}.gpx
+                  </span>{' '}
+                  from your{' '}
+                  <span className="font-medium text-topo-ink">
+                    VeloTrace Routes
+                  </span>{' '}
+                  folder in Google Drive.
+                </p>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-topo-canvas border-t border-topo-border flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isExecutingDriveModal}
+                onClick={() => setPendingDriveModal(null)}
+                className="px-3.5 py-2 text-xs font-medium text-topo-muted hover:text-topo-ink transition-colors whitespace-nowrap"
+              >
+                Cancel
+              </button>
+
+              {pendingDriveModal.kind === 'overwrite' ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={isExecutingDriveModal}
+                    onClick={() => void handleConfirmOverwrite(true)}
+                    className="px-3.5 py-2 text-xs font-medium text-topo-ink border border-topo-border bg-topo-surface hover:bg-topo-canvas rounded-md transition-colors whitespace-nowrap"
+                  >
+                    Save as Copy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isExecutingDriveModal}
+                    onClick={() => void handleConfirmOverwrite(false)}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-trail-accent hover:bg-trail-accent-hover disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
+                  >
+                    {isExecutingDriveModal ? 'Updating...' : 'Overwrite'}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isExecutingDriveModal}
+                  onClick={() => void handleConfirmDeleteDrive()}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
+                >
+                  {isExecutingDriveModal ? 'Deleting...' : 'Delete from Drive'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <GpxExportModal
         isOpen={isExportOpen}
@@ -528,9 +1173,6 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
         isGpxMode={Boolean(importedGpx)}
         travelMode={config.travelMode}
         onAfterExport={(exportedName) => {
-          if (!importedGpx) {
-            saveRouteSnapshot(exportedName);
-          }
           showToast(`Exported ${exportedName}.gpx`);
         }}
       />
@@ -549,8 +1191,8 @@ export default function App() {
 
   if (!MAPS_API_KEY) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-topo-canvas p-6">
-        <div className="max-w-md bg-white border border-topo-border rounded-lg p-6 space-y-2">
+      <div className="min-h-dvh flex items-center justify-center bg-topo-canvas p-6">
+        <div className="max-w-md bg-topo-surface border border-topo-border rounded-lg p-6 space-y-2">
           <h1 className="font-display text-lg font-bold text-topo-ink">
             Google Maps API Key Required
           </h1>

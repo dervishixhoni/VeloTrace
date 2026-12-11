@@ -39,12 +39,12 @@ function detectTravelMode(urlStr: string, urlObj: URL): SupportedTravelMode | un
     ''
   ).toLowerCase();
 
-  if (queryMode === 'bicycling' || queryMode === 'b') return 'BICYCLING';
+  if (queryMode === 'bicycling' || queryMode === 'b') return 'WALKING';
   if (queryMode === 'walking' || queryMode === 'w') return 'WALKING';
   if (queryMode === 'driving' || queryMode === 'd') return 'DRIVING';
 
-  // Google Maps data= travel mode flags: !3e1 = bike, !3e2 = walk, !3e0 = drive
-  if (urlStr.includes('!3e1')) return 'BICYCLING';
+  // Google Maps data= travel mode flags: !3e1 = bike (use walking/path), !3e2 = walk, !3e0 = drive
+  if (urlStr.includes('!3e1')) return 'WALKING';
   if (urlStr.includes('!3e2')) return 'WALKING';
   if (urlStr.includes('!3e0')) return 'DRIVING';
 

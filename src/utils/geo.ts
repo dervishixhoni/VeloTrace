@@ -4,6 +4,7 @@ import type {
   ElevationTrackPoint,
   LatLngPoint,
   RouteSummary,
+  SegmentMode,
   UnitSystem,
 } from '../types/route';
 
@@ -21,6 +22,35 @@ export function haversineDistanceMeters(a: LatLngPoint, b: LatLngPoint): number 
   const h =
     sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLng * sinLng;
   return 2 * EARTH_RADIUS_METERS * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+/**
+ * Generates intermediate points along a straight-line Direct Trail leg (~60m spacing)
+ * so Copernicus DEM elevation sampling accurately tracks ridges and valleys.
+ */
+export function interpolateDirectSegment(
+  from: LatLngPoint,
+  to: LatLngPoint,
+  spacingMeters = 60,
+  maxSteps = 220
+): LatLngPoint[] {
+  const dist = haversineDistanceMeters(from, to);
+  if (dist < 1) {
+    return [
+      { lat: from.lat, lng: from.lng },
+      { lat: to.lat, lng: to.lng },
+    ];
+  }
+  const steps = Math.max(2, Math.min(maxSteps, Math.ceil(dist / spacingMeters)));
+  const pts: LatLngPoint[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    pts.push({
+      lat: from.lat + (to.lat - from.lat) * t,
+      lng: from.lng + (to.lng - from.lng) * t,
+    });
+  }
+  return pts;
 }
 
 /**
@@ -178,6 +208,7 @@ export function buildTrackWithMetrics(
       eleMeters: number;
       rawEleMeters?: number;
       resolutionMeters?: number;
+      segmentMode?: SegmentMode;
     }
   >,
   smoothing: ElevationSmoothing = 'balanced'
@@ -217,6 +248,7 @@ export function buildTrackWithMetrics(
     cumulativeDistanceMeters: distances[idx],
     gradePercent: grades[idx],
     resolutionMeters: pt.resolutionMeters,
+    segmentMode: pt.segmentMode,
   }));
 }
 

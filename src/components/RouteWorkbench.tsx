@@ -5,12 +5,17 @@ import {
   ArrowUpDown,
   Bookmark,
   FileUp,
+  FolderOpen,
   Link2,
+  LogOut,
   MapPin,
   Mountain,
   Plus,
+  RefreshCw,
   RotateCcw,
+  Route,
   Search,
+  Spline,
   Trash2,
 } from 'lucide-react';
 import { useMapsLibrary } from '@vis.gl/react-google-maps';
@@ -22,6 +27,7 @@ import type {
   RouteConfig,
   RouteSummary,
   SavedRoute,
+  SegmentMode,
   SupportedTravelMode,
   Waypoint,
 } from '../types/route';
@@ -36,9 +42,18 @@ import { notifyQuotaExceededIfRelevant } from '../utils/quota';
 
 export type WorkbenchTab = 'builder' | 'import' | 'climbs' | 'saved';
 
+const MOBILE_SECTION_TITLES: Record<WorkbenchTab, string> = {
+  builder: 'Route Builder',
+  import: 'Import URL & GPX',
+  climbs: 'Detected Climbs',
+  saved: 'Saved Routes',
+};
+
 interface RouteWorkbenchProps {
   activeTab: WorkbenchTab;
   onTabChange: (tab: WorkbenchTab) => void;
+  routeName: string;
+  onRouteNameChange: (name: string) => void;
   waypoints: Waypoint[];
   isGpxMode: boolean;
   onExitGpxMode: () => void;
@@ -46,6 +61,7 @@ interface RouteWorkbenchProps {
   onAddWaypoint: (wp: Omit<Waypoint, 'id'>) => void;
   onRemoveWaypoint: (id: string) => void;
   onMoveWaypoint: (index: number, direction: -1 | 1) => void;
+  onToggleWaypointSegmentMode: (id: string) => void;
   onReverseWaypoints: () => void;
   onClearWaypoints: () => void;
   onImportWaypoints: (
@@ -55,23 +71,85 @@ interface RouteWorkbenchProps {
   ) => void;
   config: RouteConfig;
   onConfigChange: (patch: Partial<RouteConfig>) => void;
-  showCyclingLayer: boolean;
-  onToggleCyclingLayer: () => void;
   climbs: ClimbSegment[];
   selectedClimbIndex: number | null;
   onSelectClimb: (index: number | null) => void;
-  savedRoutes: SavedRoute[];
-  onLoadSavedRoute: (saved: SavedRoute) => void;
-  onDeleteSavedRoute: (id: string) => void;
+  // Google Drive Auth & Saved Routes
+  driveUserEmail: string | null;
+  needsDriveAuth: boolean;
+  isSigningIn: boolean;
+  onGoogleSignIn: () => void;
+  onGoogleSignOut: () => void;
+  driveRoutes: SavedRoute[];
+  isLoadingDriveRoutes: boolean;
+  driveError: string | null;
+  onRefreshDriveRoutes: () => void;
+  localLegacyRoutes: SavedRoute[];
+  isSavingToDrive: boolean;
   onSaveCurrentRoute: () => void;
+  onLoadSavedRoute: (saved: SavedRoute) => void;
+  onRequestDeleteDriveRoute: (saved: SavedRoute) => void;
+  onDeleteLocalLegacyRoute: (id: string) => void;
   currentSummary: RouteSummary | null;
   routeError: string | null;
   onRetryRoute: () => void;
 }
 
+function GoogleSignInButton({
+  onClick,
+  disabled,
+  label = 'Sign in with Google',
+}: {
+  onClick: () => void;
+  disabled: boolean;
+  label?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="gsi-material-button w-full"
+    >
+      <div className="gsi-material-button-state" />
+      <div className="gsi-material-button-content-wrapper">
+        <div className="gsi-material-button-icon">
+          <svg
+            version="1.1"
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 48 48"
+            style={{ display: 'block' }}
+          >
+            <path
+              fill="#EA4335"
+              d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+            />
+            <path
+              fill="#4285F4"
+              d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+            />
+            <path
+              fill="#FBBC05"
+              d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+            />
+            <path
+              fill="#34A853"
+              d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+            />
+            <path fill="none" d="M0 0h48v48H0z" />
+          </svg>
+        </div>
+        <span className="gsi-material-button-contents">{label}</span>
+      </div>
+    </button>
+  );
+}
+
 export function RouteWorkbench({
   activeTab,
   onTabChange,
+  routeName,
+  onRouteNameChange,
   waypoints,
   isGpxMode,
   onExitGpxMode,
@@ -79,20 +157,30 @@ export function RouteWorkbench({
   onAddWaypoint,
   onRemoveWaypoint,
   onMoveWaypoint,
+  onToggleWaypointSegmentMode,
   onReverseWaypoints,
   onClearWaypoints,
   onImportWaypoints,
   config,
   onConfigChange,
-  showCyclingLayer,
-  onToggleCyclingLayer,
   climbs,
   selectedClimbIndex,
   onSelectClimb,
-  savedRoutes,
-  onLoadSavedRoute,
-  onDeleteSavedRoute,
+  driveUserEmail,
+  needsDriveAuth,
+  isSigningIn,
+  onGoogleSignIn,
+  onGoogleSignOut,
+  driveRoutes,
+  isLoadingDriveRoutes,
+  driveError,
+  onRefreshDriveRoutes,
+  localLegacyRoutes,
+  isSavingToDrive,
   onSaveCurrentRoute,
+  onLoadSavedRoute,
+  onRequestDeleteDriveRoute,
+  onDeleteLocalLegacyRoute,
   currentSummary,
   routeError,
   onRetryRoute,
@@ -134,6 +222,7 @@ export function RouteWorkbench({
         lng: place.location.lng(),
         placeId: place.id,
         source: 'search',
+        segmentMode: 'routed',
       });
       setSearchQuery('');
       resetSession();
@@ -200,7 +289,7 @@ export function RouteWorkbench({
       onImportWaypoints(
         routeTitle,
         resolvedStops,
-        parsed.travelMode ?? 'BICYCLING'
+        parsed.travelMode ?? 'WALKING'
       );
       setImportStatus(
         `Imported ${resolvedStops.length} ${resolvedStops.length === 1 ? 'location' : 'stops'}.`
@@ -246,8 +335,20 @@ export function RouteWorkbench({
     currentSummary.rawMaxGradePercent - currentSummary.maxGradePercent >= 0.5;
 
   return (
-    <aside className="w-full lg:w-[390px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-topo-border flex flex-col min-h-0">
-      <div className="flex-1 overflow-y-auto topo-scroll p-4 space-y-5">
+    <aside className="order-2 lg:order-1 w-full lg:w-[390px] shrink-0 bg-topo-surface border-t lg:border-t-0 lg:border-r border-topo-border flex flex-col lg:min-h-0">
+      <div className="lg:flex-1 lg:overflow-y-auto topo-scroll p-4 space-y-5">
+        {/* Mobile-only section heading */}
+        <div className="lg:hidden pb-2.5 border-b border-topo-border flex items-center justify-between gap-2">
+          <h2 className="font-display text-base font-bold text-topo-ink">
+            {MOBILE_SECTION_TITLES[activeTab]}
+          </h2>
+          {activeTab === 'builder' && waypoints.length > 0 && (
+            <span className="text-xs font-mono tabular-nums text-topo-muted">
+              {waypoints.length} stops
+            </span>
+          )}
+        </div>
+
         {activeTab === 'builder' && (
           <>
             {isGpxMode ? (
@@ -270,97 +371,114 @@ export function RouteWorkbench({
                 </p>
               </div>
             ) : (
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
+              <div className="space-y-3">
+                <div>
                   <label
-                    htmlFor="waypoint-search-input"
-                    className="text-xs font-semibold text-topo-ink"
+                    htmlFor="builder-route-name"
+                    className="block text-xs font-semibold text-topo-ink mb-1"
                   >
-                    Add Waypoint
+                    Route Name
                   </label>
-                  <span className="text-[11px] text-topo-muted">
-                    Or click map
-                  </span>
-                </div>
-
-                <div className="relative">
-                  <Search className="w-4 h-4 text-topo-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
-                    id="waypoint-search-input"
+                    id="builder-route-name"
                     type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search trailhead, pass, or address..."
-                    className="w-full pl-9 pr-3 py-2 text-sm bg-topo-canvas border border-topo-border rounded-md focus:outline-none focus:border-trail-accent transition-colors"
+                    value={routeName}
+                    onChange={(e) => onRouteNameChange(e.target.value)}
+                    placeholder="Untitled Cycling Route"
+                    className="w-full px-3 py-2 text-sm bg-topo-canvas text-topo-ink border border-topo-border rounded-md focus:outline-none focus:border-trail-accent transition-colors"
                   />
                 </div>
 
-                {searchError && (
-                  <div className="mt-2 p-2.5 bg-red-50 border border-red-200 rounded-md text-xs text-red-800 flex items-center justify-between gap-2">
-                    <span>Place search failed.</span>
-                    <button
-                      type="button"
-                      onClick={retrySearch}
-                      className="font-semibold underline whitespace-nowrap"
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label
+                      htmlFor="waypoint-search-input"
+                      className="text-xs font-semibold text-topo-ink"
                     >
-                      Retry
-                    </button>
+                      Add Waypoint
+                    </label>
                   </div>
-                )}
+                  <p className="text-[11px] text-topo-muted mb-1.5">
+                    Click map to route · Right-click or hold for Direct Trail
+                  </p>
 
-                {(isSearching || suggestions.length > 0) && (
-                  <div className="mt-1.5 border border-topo-border rounded-md bg-white shadow-sm divide-y divide-topo-border/70 max-h-52 overflow-y-auto">
-                    {isSearching && suggestions.length === 0 ? (
-                      <div className="px-3 py-2.5 text-xs text-topo-muted">
-                        Searching places...
-                      </div>
-                    ) : (
-                      suggestions.map((sug) => {
-                        const pred = sug.placePrediction;
-                        if (!pred) return null;
-                        return (
-                          <button
-                            key={pred.placeId || pred.text.text}
-                            type="button"
-                            onClick={() => void handleSelectSuggestion(sug)}
-                            className="w-full text-left px-3 py-2 hover:bg-topo-canvas transition-colors flex items-start gap-2.5"
-                          >
-                            <Plus className="w-3.5 h-3.5 text-trail-accent mt-0.5 shrink-0" />
-                            <span className="text-xs text-topo-ink leading-snug">
-                              {pred.text.text}
-                            </span>
-                          </button>
-                        );
-                      })
-                    )}
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-topo-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="waypoint-search-input"
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search trailhead, pass, or address..."
+                      className="w-full pl-9 pr-3 py-2 text-sm bg-topo-canvas text-topo-ink border border-topo-border rounded-md focus:outline-none focus:border-trail-accent transition-colors"
+                    />
                   </div>
-                )}
+
+                  {searchError && (
+                    <div className="mt-2 p-2.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-md text-xs text-red-800 dark:text-red-200 flex items-center justify-between gap-2">
+                      <span>Place search failed.</span>
+                      <button
+                        type="button"
+                        onClick={retrySearch}
+                        className="font-semibold underline whitespace-nowrap"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+
+                  {(isSearching || suggestions.length > 0) && (
+                    <div className="mt-1.5 border border-topo-border rounded-md bg-topo-surface shadow-sm divide-y divide-topo-border/70 max-h-52 overflow-y-auto">
+                      {isSearching && suggestions.length === 0 ? (
+                        <div className="px-3 py-2.5 text-xs text-topo-muted">
+                          Searching places...
+                        </div>
+                      ) : (
+                        suggestions.map((sug) => {
+                          const pred = sug.placePrediction;
+                          if (!pred) return null;
+                          return (
+                            <button
+                              key={pred.placeId || pred.text.text}
+                              type="button"
+                              onClick={() => void handleSelectSuggestion(sug)}
+                              className="w-full text-left px-3 py-2.5 hover:bg-topo-canvas transition-colors flex items-start gap-2.5 min-h-[44px]"
+                            >
+                              <Plus className="w-3.5 h-3.5 text-trail-accent mt-0.5 shrink-0" />
+                              <span className="text-xs text-topo-ink leading-snug">
+                                {pred.text.text}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
             {routeError && (
               <div
                 role="alert"
-                className="p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-950 space-y-2"
+                className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-md text-xs text-amber-950 dark:text-amber-100 space-y-2"
               >
                 <p className="leading-relaxed">{routeError}</p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={onRetryRoute}
-                    className="px-2.5 py-1 bg-white border border-amber-300 rounded font-medium hover:bg-amber-100 transition-colors whitespace-nowrap"
+                    className="px-2.5 py-1 bg-topo-surface border border-amber-300 dark:border-amber-700 rounded font-medium hover:bg-amber-100 dark:hover:bg-amber-900/40 transition-colors whitespace-nowrap"
                   >
                     Retry
                   </button>
-                  {config.travelMode === 'BICYCLING' && (
+                  {config.travelMode === 'WALKING' && (
                     <button
                       type="button"
-                      onClick={() =>
-                        onConfigChange({ travelMode: 'DRIVING' })
-                      }
+                      onClick={() => onConfigChange({ travelMode: 'DRIVING' })}
                       className="px-2.5 py-1 bg-amber-900 text-white rounded font-medium hover:bg-amber-800 transition-colors whitespace-nowrap"
                     >
-                      Use Road Geometry Fallback
+                      Try Drive / Road
                     </button>
                   )}
                 </div>
@@ -389,7 +507,7 @@ export function RouteWorkbench({
                       <button
                         type="button"
                         onClick={onClearWaypoints}
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-topo-muted hover:text-red-600 transition-colors whitespace-nowrap"
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-topo-muted hover:text-red-600 dark:hover:text-red-400 transition-colors whitespace-nowrap"
                       >
                         <RotateCcw className="w-3 h-3" />
                         Clear
@@ -401,17 +519,21 @@ export function RouteWorkbench({
                 {waypoints.length === 0 ? (
                   <div className="p-4 border border-dashed border-topo-border rounded-md bg-topo-canvas/60 text-xs text-topo-muted space-y-2">
                     <p className="leading-relaxed">
-                      Click directly on the map to drop your start and finish
-                      pins, search places above, or import a Google Maps link or
-                      GPX file.
+                      Click or tap on the map to place routed stops, right-click
+                      (or hold on mobile) to connect an unmapped trail directly,
+                      or import a Google Maps link or GPX file.
                     </p>
                   </div>
                 ) : (
-                  <ul className="divide-y divide-topo-border border border-topo-border rounded-md bg-white">
+                  <ul className="divide-y divide-topo-border border border-topo-border rounded-md bg-topo-surface">
                     {waypoints.map((wp, idx) => {
                       const isStart = idx === 0;
                       const isFinish =
                         idx === waypoints.length - 1 && waypoints.length > 1;
+                      const segMode: SegmentMode =
+                        idx > 0 && wp.segmentMode === 'direct'
+                          ? 'direct'
+                          : 'routed';
                       const code = isStart
                         ? 'S'
                         : isFinish
@@ -428,8 +550,8 @@ export function RouteWorkbench({
                                 ? 'bg-emerald-600'
                                 : isFinish
                                   ? 'bg-trail-accent'
-                                  : 'bg-topo-ink'
-                            }`}
+                                  : 'bg-[#161A17] dark:bg-[#2F3731]'
+                            } ${segMode === 'direct' ? 'ring-2 ring-orange-400/80 ring-offset-1 ring-offset-topo-surface' : ''}`}
                           >
                             {code}
                           </span>
@@ -437,16 +559,54 @@ export function RouteWorkbench({
                             <p className="text-xs font-medium text-topo-ink truncate">
                               {wp.label}
                             </p>
-                            <p className="text-[11px] font-mono text-topo-muted tabular-nums">
+                            <p className="text-[11px] font-mono text-topo-muted tabular-nums truncate">
                               {wp.lat.toFixed(4)}, {wp.lng.toFixed(4)}
+                              {idx > 0 && segMode === 'direct' && (
+                                <span className="text-trail-accent font-sans font-medium">
+                                  {' '}
+                                  · Direct Trail
+                                </span>
+                              )}
                             </p>
                           </div>
                           <div className="flex items-center gap-0.5 shrink-0">
+                            {idx > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onToggleWaypointSegmentMode(wp.id)
+                                }
+                                title={
+                                  segMode === 'direct'
+                                    ? 'Switch incoming leg to map-routed'
+                                    : 'Switch incoming leg to Direct Trail straight line'
+                                }
+                                aria-label={
+                                  segMode === 'direct'
+                                    ? 'Switch to map routed leg'
+                                    : 'Switch to Direct Trail leg'
+                                }
+                                className={`px-1.5 py-1 rounded text-[11px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap min-h-[30px] ${
+                                  segMode === 'direct'
+                                    ? 'bg-orange-500/15 text-trail-accent hover:bg-orange-500/25'
+                                    : 'text-topo-muted hover:text-topo-ink hover:bg-topo-canvas'
+                                }`}
+                              >
+                                {segMode === 'direct' ? (
+                                  <Spline className="w-3 h-3" />
+                                ) : (
+                                  <Route className="w-3 h-3" />
+                                )}
+                                <span>
+                                  {segMode === 'direct' ? 'Direct' : 'Route'}
+                                </span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={idx === 0}
                               onClick={() => onMoveWaypoint(idx, -1)}
-                              className="p-1 text-topo-muted hover:text-topo-ink disabled:opacity-30"
+                              className="p-1.5 text-topo-muted hover:text-topo-ink disabled:opacity-30"
                               aria-label="Move stop up"
                             >
                               <ArrowUp className="w-3.5 h-3.5" />
@@ -455,7 +615,7 @@ export function RouteWorkbench({
                               type="button"
                               disabled={idx === waypoints.length - 1}
                               onClick={() => onMoveWaypoint(idx, 1)}
-                              className="p-1 text-topo-muted hover:text-topo-ink disabled:opacity-30"
+                              className="p-1.5 text-topo-muted hover:text-topo-ink disabled:opacity-30"
                               aria-label="Move stop down"
                             >
                               <ArrowDown className="w-3.5 h-3.5" />
@@ -463,7 +623,7 @@ export function RouteWorkbench({
                             <button
                               type="button"
                               onClick={() => onRemoveWaypoint(wp.id)}
-                              className="p-1 text-topo-muted hover:text-red-600"
+                              className="p-1.5 text-topo-muted hover:text-red-600 dark:hover:text-red-400"
                               aria-label="Remove stop"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -477,7 +637,7 @@ export function RouteWorkbench({
               </div>
             )}
 
-            {/* Elevation Smoothing & DEM Spike Filter */}
+            {/* Elevation Smoothing & Routing Controls */}
             <div className="pt-2 border-t border-topo-border space-y-3">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
@@ -504,7 +664,7 @@ export function RouteWorkbench({
                       }
                       className={`flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                         config.elevationSmoothing === opt.value
-                          ? 'bg-white text-topo-ink shadow-xs border border-topo-border/60'
+                          ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border'
                           : 'text-topo-muted hover:text-topo-ink'
                       }`}
                     >
@@ -539,15 +699,19 @@ export function RouteWorkbench({
               {!isGpxMode && (
                 <>
                   <div>
-                    <span className="block text-xs font-semibold text-topo-ink mb-1.5">
-                      Routing Mode
-                    </span>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-xs font-semibold text-topo-ink">
+                        Routing Mode
+                      </span>
+                      <span className="text-[11px] text-topo-muted">
+                        Walk / Path default
+                      </span>
+                    </div>
                     <div className="flex items-center gap-1 p-1 bg-topo-canvas border border-topo-border rounded-md">
                       {(
                         [
-                          { value: 'BICYCLING', label: 'Road & Bike' },
-                          { value: 'WALKING', label: 'Gravel / Path' },
-                          { value: 'DRIVING', label: 'Road (Full)' },
+                          { value: 'WALKING', label: 'Walk / Path' },
+                          { value: 'DRIVING', label: 'Drive / Road' },
                         ] as const
                       ).map((opt) => (
                         <button
@@ -558,7 +722,7 @@ export function RouteWorkbench({
                           }
                           className={`flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                             config.travelMode === opt.value
-                              ? 'bg-white text-topo-ink shadow-xs border border-topo-border/60'
+                              ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border'
                               : 'text-topo-muted hover:text-topo-ink'
                           }`}
                         >
@@ -568,67 +732,28 @@ export function RouteWorkbench({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="flex items-center gap-2 px-2.5 py-2 border border-topo-border rounded-md bg-topo-canvas/60 text-xs cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={config.loopToStart}
-                        onChange={(e) =>
-                          onConfigChange({ loopToStart: e.target.checked })
-                        }
-                        className="accent-trail-accent"
-                      />
-                      <span>Loop to start</span>
-                    </label>
-
-                    <label className="flex items-center gap-2 px-2.5 py-2 border border-topo-border rounded-md bg-topo-canvas/60 text-xs cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={showCyclingLayer}
-                        onChange={onToggleCyclingLayer}
-                        className="accent-trail-accent"
-                      />
-                      <span>Bike lanes</span>
-                    </label>
-                  </div>
-
-                  {config.travelMode === 'DRIVING' && (
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-topo-muted">
-                      <label className="flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={config.avoidHighways}
-                          onChange={(e) =>
-                            onConfigChange({ avoidHighways: e.target.checked })
-                          }
-                          className="accent-trail-accent"
-                        />
-                        <span>Avoid highways</span>
-                      </label>
-                      <label className="flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={config.avoidTolls}
-                          onChange={(e) =>
-                            onConfigChange({ avoidTolls: e.target.checked })
-                          }
-                          className="accent-trail-accent"
-                        />
-                        <span>Avoid tolls</span>
-                      </label>
-                    </div>
-                  )}
+                  <label className="flex items-center gap-2.5 px-3 py-2 border border-topo-border rounded-md bg-topo-canvas/60 text-xs text-topo-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.loopToStart}
+                      onChange={(e) =>
+                        onConfigChange({ loopToStart: e.target.checked })
+                      }
+                      className="accent-trail-accent"
+                    />
+                    <span>Loop back to start</span>
+                  </label>
                 </>
               )}
 
-              <div className="flex items-center justify-between pt-1">
+              <div className="flex items-center justify-between gap-2 pt-1">
                 <div className="flex items-center gap-1 p-0.5 bg-topo-canvas border border-topo-border rounded-md">
                   <button
                     type="button"
                     onClick={() => onConfigChange({ unitSystem: 'metric' })}
-                    className={`px-2.5 py-1 text-[11px] font-medium rounded transition-colors ${
+                    className={`px-2.5 py-1.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
                       config.unitSystem === 'metric'
-                        ? 'bg-white text-topo-ink shadow-xs'
+                        ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border/70'
                         : 'text-topo-muted hover:text-topo-ink'
                     }`}
                   >
@@ -637,9 +762,9 @@ export function RouteWorkbench({
                   <button
                     type="button"
                     onClick={() => onConfigChange({ unitSystem: 'imperial' })}
-                    className={`px-2.5 py-1 text-[11px] font-medium rounded transition-colors ${
+                    className={`px-2.5 py-1.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
                       config.unitSystem === 'imperial'
-                        ? 'bg-white text-topo-ink shadow-xs'
+                        ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border/70'
                         : 'text-topo-muted hover:text-topo-ink'
                     }`}
                   >
@@ -650,11 +775,12 @@ export function RouteWorkbench({
                 {!isGpxMode && currentSummary && waypoints.length >= 2 && (
                   <button
                     type="button"
+                    disabled={isSavingToDrive}
                     onClick={onSaveCurrentRoute}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-topo-border rounded-md hover:bg-topo-canvas transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-topo-ink border border-topo-border rounded-md hover:bg-topo-canvas disabled:opacity-50 transition-colors whitespace-nowrap"
                   >
                     <Bookmark className="w-3.5 h-3.5 text-trail-accent" />
-                    Save Route
+                    {isSavingToDrive ? 'Saving...' : 'Save to Drive'}
                   </button>
                 )}
               </div>
@@ -666,10 +792,10 @@ export function RouteWorkbench({
           <div className="space-y-5">
             <div className="space-y-3">
               <div>
-                <h2 className="font-display text-sm font-bold text-topo-ink">
+                <h2 className="hidden lg:block font-display text-sm font-bold text-topo-ink">
                   Import Google Maps Route Link
                 </h2>
-                <p className="text-xs text-topo-muted mt-1 leading-relaxed">
+                <p className="text-xs text-topo-muted lg:mt-1 leading-relaxed">
                   Paste a Google Maps directions URL from desktop or mobile
                   (including <span className="font-mono">maps.app.goo.gl</span>{' '}
                   shortlinks) to extract stops and build an elevation-smoothed
@@ -691,21 +817,21 @@ export function RouteWorkbench({
                     value={urlInput}
                     onChange={(e) => setUrlInput(e.target.value)}
                     placeholder="https://www.google.com/maps/dir/..."
-                    className="w-full p-3 text-xs font-mono bg-topo-canvas border border-topo-border rounded-md focus:outline-none focus:border-trail-accent resize-none"
+                    className="w-full p-3 text-xs font-mono bg-topo-canvas text-topo-ink border border-topo-border rounded-md focus:outline-none focus:border-trail-accent resize-none"
                   />
                 </div>
 
                 {importError && (
                   <div
                     role="alert"
-                    className="p-2.5 bg-red-50 border border-red-200 rounded-md text-xs text-red-800"
+                    className="p-2.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-md text-xs text-red-800 dark:text-red-200"
                   >
                     {importError}
                   </div>
                 )}
 
                 {importStatus && (
-                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-md text-xs text-emerald-900">
+                  <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 rounded-md text-xs text-emerald-900 dark:text-emerald-200">
                     {importStatus}
                   </div>
                 )}
@@ -713,7 +839,7 @@ export function RouteWorkbench({
                 <button
                   type="submit"
                   disabled={isImportingUrl || !urlInput.trim()}
-                  className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-trail-accent hover:bg-trail-accent-hover disabled:opacity-50 rounded-md transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                  className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-trail-accent hover:bg-trail-accent-hover disabled:opacity-50 rounded-md transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap min-h-[44px]"
                 >
                   <Link2 className="w-3.5 h-3.5" />
                   {isImportingUrl ? 'Resolving Route...' : 'Import Route'}
@@ -721,7 +847,6 @@ export function RouteWorkbench({
               </form>
             </div>
 
-            {/* Existing GPX upload for smoothing & grade spike inspection */}
             <div className="pt-4 border-t border-topo-border space-y-2.5">
               <div>
                 <h3 className="font-display text-sm font-bold text-topo-ink">
@@ -745,7 +870,7 @@ export function RouteWorkbench({
               {gpxUploadError && (
                 <div
                   role="alert"
-                  className="p-2.5 bg-red-50 border border-red-200 rounded-md text-xs text-red-800"
+                  className="p-2.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-md text-xs text-red-800 dark:text-red-200"
                 >
                   {gpxUploadError}
                 </div>
@@ -754,7 +879,7 @@ export function RouteWorkbench({
               <button
                 type="button"
                 onClick={() => gpxFileInputRef.current?.click()}
-                className="w-full py-3 px-4 border border-dashed border-topo-border hover:border-trail-accent bg-topo-canvas/60 hover:bg-topo-canvas rounded-md text-xs font-medium text-topo-ink transition-colors inline-flex items-center justify-center gap-2"
+                className="w-full py-3 px-4 border border-dashed border-topo-border hover:border-trail-accent bg-topo-canvas/60 hover:bg-topo-canvas rounded-md text-xs font-medium text-topo-ink transition-colors inline-flex items-center justify-center gap-2 min-h-[44px]"
               >
                 <FileUp className="w-4 h-4 text-trail-accent" />
                 Select .GPX File to Smooth &amp; Inspect
@@ -766,10 +891,10 @@ export function RouteWorkbench({
         {activeTab === 'climbs' && (
           <div className="space-y-3">
             <div>
-              <h2 className="font-display text-sm font-bold text-topo-ink">
+              <h2 className="hidden lg:block font-display text-sm font-bold text-topo-ink">
                 Detected Climb Segments
               </h2>
-              <p className="text-xs text-topo-muted mt-0.5">
+              <p className="text-xs text-topo-muted lg:mt-0.5">
                 Sustained ascents identified along your route. Select a climb to
                 zoom and highlight it on the profile.
               </p>
@@ -794,7 +919,9 @@ export function RouteWorkbench({
                         onSelectClimb(isSelected ? null : climb.index)
                       }
                       className={`w-full text-left p-3 transition-colors ${
-                        isSelected ? 'bg-orange-50/70' : 'hover:bg-topo-canvas'
+                        isSelected
+                          ? 'bg-orange-50/80 dark:bg-orange-950/35'
+                          : 'hover:bg-topo-canvas'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -837,60 +964,198 @@ export function RouteWorkbench({
         )}
 
         {activeTab === 'saved' && (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <div>
-              <h2 className="font-display text-sm font-bold text-topo-ink">
-                Saved Routes
+              <h2 className="hidden lg:block font-display text-sm font-bold text-topo-ink">
+                Saved Routes in Google Drive
               </h2>
-              <p className="text-xs text-topo-muted mt-0.5">
-                Stored locally in your browser for quick re-export.
+              <p className="text-xs text-topo-muted lg:mt-0.5 leading-relaxed">
+                Routes save as paired <span className="font-mono">.gpx</span>{' '}
+                and <span className="font-mono">.json</span> files in your{' '}
+                <span className="font-medium text-topo-ink">
+                  VeloTrace Routes
+                </span>{' '}
+                Google Drive folder.
               </p>
             </div>
 
-            {savedRoutes.length === 0 ? (
-              <div className="p-4 border border-dashed border-topo-border rounded-md bg-topo-canvas/60 text-xs text-topo-muted leading-relaxed">
-                No saved routes yet. Save a route from the Builder or export a
-                GPX file to keep it here.
+            {needsDriveAuth ? (
+              <div className="p-4 border border-topo-border rounded-md bg-topo-canvas space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <FolderOpen className="w-4 h-4 text-trail-accent shrink-0 mt-0.5" />
+                  <p className="text-xs text-topo-muted leading-relaxed">
+                    {driveUserEmail
+                      ? `Signed in as ${driveUserEmail}. Reconnect Google Drive to list or save your VeloTrace Routes.`
+                      : 'Sign in with Google to browse, save, and sync routes directly to your Google Drive.'}
+                  </p>
+                </div>
+                <GoogleSignInButton
+                  onClick={onGoogleSignIn}
+                  disabled={isSigningIn}
+                  label={
+                    isSigningIn
+                      ? 'Connecting...'
+                      : driveUserEmail
+                        ? 'Reconnect Google Drive'
+                        : 'Sign in with Google'
+                  }
+                />
               </div>
             ) : (
-              <div className="divide-y divide-topo-border border border-topo-border rounded-md">
-                {savedRoutes.map((route) => (
-                  <div
-                    key={route.id}
-                    className="p-3 flex items-start justify-between gap-2 hover:bg-topo-canvas/60 transition-colors"
-                  >
+              <div className="space-y-3">
+                <div className="px-3 py-2.5 border border-topo-border rounded-md bg-topo-canvas flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-topo-ink truncate">
+                      {driveUserEmail || 'Google Drive connected'}
+                    </p>
+                    <p className="text-[11px] text-topo-muted">
+                      Folder: VeloTrace Routes
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      onClick={() => onLoadSavedRoute(route)}
-                      className="text-left min-w-0 flex-1"
+                      onClick={onRefreshDriveRoutes}
+                      disabled={isLoadingDriveRoutes}
+                      className="p-2 text-topo-muted hover:text-topo-ink rounded hover:bg-topo-surface transition-colors"
+                      title="Refresh Google Drive routes"
+                      aria-label="Refresh Google Drive routes"
                     >
-                      <p className="text-xs font-semibold text-topo-ink truncate flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-trail-accent shrink-0" />
-                        <span className="truncate">{route.name}</span>
-                      </p>
-                      <p className="mt-1 text-[11px] font-mono tabular-nums text-topo-muted">
-                        {formatDistance(
-                          route.summary.distanceMeters,
-                          config.unitSystem
-                        )}{' '}
-                        · +
-                        {formatElevation(
-                          route.summary.elevationGainMeters,
-                          config.unitSystem
-                        )}{' '}
-                        · {route.waypoints.length} stops
-                      </p>
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${isLoadingDriveRoutes ? 'animate-spin' : ''}`}
+                      />
                     </button>
                     <button
                       type="button"
-                      onClick={() => onDeleteSavedRoute(route.id)}
-                      className="p-1.5 text-topo-muted hover:text-red-600 shrink-0"
-                      aria-label="Delete saved route"
+                      onClick={onGoogleSignOut}
+                      className="p-2 text-topo-muted hover:text-red-600 dark:hover:text-red-400 rounded hover:bg-topo-surface transition-colors"
+                      title="Sign out"
+                      aria-label="Sign out of Google"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <LogOut className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                ))}
+                </div>
+
+                {!isGpxMode && currentSummary && waypoints.length >= 2 && (
+                  <button
+                    type="button"
+                    disabled={isSavingToDrive}
+                    onClick={onSaveCurrentRoute}
+                    className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-trail-accent hover:bg-trail-accent-hover disabled:opacity-50 rounded-md transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap min-h-[42px]"
+                  >
+                    <Bookmark className="w-3.5 h-3.5" />
+                    {isSavingToDrive
+                      ? 'Saving to Google Drive...'
+                      : `Save "${routeName.trim() || 'Route'}" to Drive`}
+                  </button>
+                )}
+
+                {driveError && (
+                  <div
+                    role="alert"
+                    className="p-2.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-md text-xs text-red-800 dark:text-red-200"
+                  >
+                    {driveError}
+                  </div>
+                )}
+
+                {isLoadingDriveRoutes ? (
+                  <div className="space-y-2">
+                    {[0, 1].map((idx) => (
+                      <div
+                        key={idx}
+                        className="h-14 rounded-md bg-topo-canvas border border-topo-border animate-pulse"
+                      />
+                    ))}
+                  </div>
+                ) : driveRoutes.length === 0 ? (
+                  <div className="p-4 border border-dashed border-topo-border rounded-md bg-topo-canvas/60 text-xs text-topo-muted leading-relaxed">
+                    No routes found in your <span className="font-medium text-topo-ink">VeloTrace Routes</span> folder yet. Build a route and click Save to Drive.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-topo-border border border-topo-border rounded-md bg-topo-surface">
+                    {driveRoutes.map((route) => (
+                      <div
+                        key={route.driveFileId || route.id}
+                        className="p-3 flex items-start justify-between gap-2 hover:bg-topo-canvas/60 transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onLoadSavedRoute(route)}
+                          className="text-left min-w-0 flex-1"
+                        >
+                          <p className="text-xs font-semibold text-topo-ink truncate flex items-center gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-trail-accent shrink-0" />
+                            <span className="truncate">{route.name}</span>
+                          </p>
+                          <p className="mt-1 text-[11px] font-mono tabular-nums text-topo-muted">
+                            {formatDistance(
+                              route.summary.distanceMeters,
+                              config.unitSystem
+                            )}{' '}
+                            · +
+                            {formatElevation(
+                              route.summary.elevationGainMeters,
+                              config.unitSystem
+                            )}{' '}
+                            · {route.waypoints.length} stops
+                            {route.driveGpxFileId ? ' · GPX + JSON' : ''}
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRequestDeleteDriveRoute(route)}
+                          className="p-2 text-topo-muted hover:text-red-600 dark:hover:text-red-400 shrink-0"
+                          aria-label={`Delete ${route.name} from Google Drive`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {localLegacyRoutes.length > 0 && (
+              <div className="pt-3 border-t border-topo-border space-y-2">
+                <p className="text-xs font-semibold text-topo-ink">
+                  Previously Saved in Browser ({localLegacyRoutes.length})
+                </p>
+                <div className="divide-y divide-topo-border border border-topo-border rounded-md bg-topo-surface">
+                  {localLegacyRoutes.map((route) => (
+                    <div
+                      key={route.id}
+                      className="p-2.5 flex items-start justify-between gap-2 hover:bg-topo-canvas/60 transition-colors"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onLoadSavedRoute(route)}
+                        className="text-left min-w-0 flex-1"
+                      >
+                        <p className="text-xs font-medium text-topo-ink truncate">
+                          {route.name}
+                        </p>
+                        <p className="text-[11px] font-mono tabular-nums text-topo-muted">
+                          {formatDistance(
+                            route.summary.distanceMeters,
+                            config.unitSystem
+                          )}{' '}
+                          · {route.waypoints.length} stops
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteLocalLegacyRoute(route.id)}
+                        className="p-1.5 text-topo-muted hover:text-red-600 dark:hover:text-red-400 shrink-0"
+                        aria-label={`Remove local route ${route.name}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>
