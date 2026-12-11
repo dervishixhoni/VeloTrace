@@ -6,12 +6,7 @@ import type {
   RouteSummary,
   UnitSystem,
 } from '../types/route';
-import {
-  formatDistance,
-  formatDuration,
-  formatElevation,
-  getGradeColor,
-} from '../utils/geo';
+import { formatDistance, formatElevation, getGradeColor } from '../utils/geo';
 
 interface ElevationProfileChartProps {
   trackPoints: ElevationTrackPoint[];
@@ -242,11 +237,6 @@ export function ElevationProfileChart({
       ? (climbs.find((c) => c.index === selectedClimbIndex) ?? null)
       : null;
 
-  const showRawDiff =
-    summary &&
-    elevationSmoothing !== 'raw' &&
-    summary.rawMaxGradePercent - summary.maxGradePercent >= 1.0;
-
   return (
     <section
       aria-label="Route elevation profile"
@@ -279,15 +269,7 @@ export function ElevationProfileChart({
             <span className="text-topo-muted" aria-hidden="true">
               ·
             </span>
-            <span>
-              Max {summary.maxGradePercent.toFixed(1)}%
-              {showRawDiff && (
-                <span className="text-topo-muted font-normal">
-                  {' '}
-                  (raw {summary.rawMaxGradePercent.toFixed(1)}%)
-                </span>
-              )}
-            </span>
+            <span>Max {summary.maxGradePercent.toFixed(1)}%</span>
             <span className="text-topo-muted" aria-hidden="true">
               ·
             </span>
@@ -295,16 +277,6 @@ export function ElevationProfileChart({
               {formatElevation(summary.minElevationMeters, unitSystem)} –{' '}
               {formatElevation(summary.maxElevationMeters, unitSystem)}
             </span>
-            {summary.durationMillis > 0 && (
-              <>
-                <span className="text-topo-muted" aria-hidden="true">
-                  ·
-                </span>
-                <span className="text-topo-muted">
-                  Est. {formatDuration(summary.durationMillis)}
-                </span>
-              </>
-            )}
           </div>
         ) : (
           <div className="text-topo-muted">

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { Check, Copy, Download, X } from 'lucide-react';
 import type {
   ElevationSmoothing,
@@ -149,20 +150,34 @@ export function GpxExportModal({
                     { value: 'balanced', label: 'Balanced' },
                     { value: 'strong', label: 'Smooth' },
                   ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => onElevationSmoothingChange(opt.value)}
-                    className={`flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                      elevationSmoothing === opt.value
-                        ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border'
-                        : 'text-topo-muted hover:text-topo-ink'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+                ).map((opt) => {
+                  const isActive = elevationSmoothing === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => onElevationSmoothingChange(opt.value)}
+                      className={`relative flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                        isActive
+                          ? 'text-topo-ink'
+                          : 'text-topo-muted hover:text-topo-ink'
+                      }`}
+                    >
+                      {isActive && (
+                        <motion.span
+                          layoutId="export-smoothing-pill"
+                          transition={{
+                            type: 'spring',
+                            stiffness: 460,
+                            damping: 34,
+                          }}
+                          className="absolute inset-0 bg-topo-surface dark:bg-[#222823] rounded shadow-xs border border-topo-border"
+                        />
+                      )}
+                      <span className="relative z-10">{opt.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -172,28 +187,39 @@ export function GpxExportModal({
                   Trackpoint Density
                 </span>
                 <div className="flex items-center gap-1 p-1 bg-topo-canvas border border-topo-border rounded-md">
-                  <button
-                    type="button"
-                    onClick={() => onExportDensityChange('standard')}
-                    className={`flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                      exportDensity === 'standard'
-                        ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border'
-                        : 'text-topo-muted hover:text-topo-ink'
-                    }`}
-                  >
-                    Standard (~360)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onExportDensityChange('high')}
-                    className={`flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                      exportDensity === 'high'
-                        ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border'
-                        : 'text-topo-muted hover:text-topo-ink'
-                    }`}
-                  >
-                    High (~600)
-                  </button>
+                  {(
+                    [
+                      { value: 'standard', label: 'Standard (~360)' },
+                      { value: 'high', label: 'High (~600)' },
+                    ] as const
+                  ).map((opt) => {
+                    const isActive = exportDensity === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => onExportDensityChange(opt.value)}
+                        className={`relative flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                          isActive
+                            ? 'text-topo-ink'
+                            : 'text-topo-muted hover:text-topo-ink'
+                        }`}
+                      >
+                        {isActive && (
+                          <motion.span
+                            layoutId="export-density-pill"
+                            transition={{
+                              type: 'spring',
+                              stiffness: 460,
+                              damping: 34,
+                            }}
+                            className="absolute inset-0 bg-topo-surface dark:bg-[#222823] rounded shadow-xs border border-topo-border"
+                          />
+                        )}
+                        <span className="relative z-10">{opt.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             ) : (

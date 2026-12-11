@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   ArrowUpDown,
   Bookmark,
@@ -700,22 +701,36 @@ export function RouteWorkbench({
                       { value: 'balanced', label: 'Balanced' },
                       { value: 'strong', label: 'Smooth' },
                     ] as Array<{ value: ElevationSmoothing; label: string }>
-                  ).map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() =>
-                        onConfigChange({ elevationSmoothing: opt.value })
-                      }
-                      className={`flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                        config.elevationSmoothing === opt.value
-                          ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border'
-                          : 'text-topo-muted hover:text-topo-ink'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                  ).map((opt) => {
+                    const isActive = config.elevationSmoothing === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() =>
+                          onConfigChange({ elevationSmoothing: opt.value })
+                        }
+                        className={`relative flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                          isActive
+                            ? 'text-topo-ink'
+                            : 'text-topo-muted hover:text-topo-ink'
+                        }`}
+                      >
+                        {isActive && (
+                          <motion.span
+                            layoutId="workbench-smoothing-pill"
+                            transition={{
+                              type: 'spring',
+                              stiffness: 460,
+                              damping: 34,
+                            }}
+                            className="absolute inset-0 bg-topo-surface dark:bg-[#222823] rounded shadow-xs border border-topo-border"
+                          />
+                        )}
+                        <span className="relative z-10">{opt.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
                 {showSmoothingComparison && currentSummary && (
                   <p className="mt-1.5 text-[11px] font-mono tabular-nums text-topo-muted">
@@ -758,22 +773,36 @@ export function RouteWorkbench({
                           { value: 'WALKING', label: 'Walk / Path' },
                           { value: 'DRIVING', label: 'Drive / Road' },
                         ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() =>
-                            onConfigChange({ travelMode: opt.value })
-                          }
-                          className={`flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                            config.travelMode === opt.value
-                              ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border'
-                              : 'text-topo-muted hover:text-topo-ink'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
+                      ).map((opt) => {
+                        const isActive = config.travelMode === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() =>
+                              onConfigChange({ travelMode: opt.value })
+                            }
+                            className={`relative flex-1 py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                              isActive
+                                ? 'text-topo-ink'
+                                : 'text-topo-muted hover:text-topo-ink'
+                            }`}
+                          >
+                            {isActive && (
+                              <motion.span
+                                layoutId="workbench-mode-pill"
+                                transition={{
+                                  type: 'spring',
+                                  stiffness: 460,
+                                  damping: 34,
+                                }}
+                                className="absolute inset-0 bg-topo-surface dark:bg-[#222823] rounded shadow-xs border border-topo-border"
+                              />
+                            )}
+                            <span className="relative z-10">{opt.label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -793,28 +822,39 @@ export function RouteWorkbench({
 
               <div className="flex items-center justify-between gap-2 pt-1">
                 <div className="flex items-center gap-1 p-0.5 bg-topo-canvas border border-topo-border rounded-md">
-                  <button
-                    type="button"
-                    onClick={() => onConfigChange({ unitSystem: 'metric' })}
-                    className={`px-2.5 py-1.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
-                      config.unitSystem === 'metric'
-                        ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border/70'
-                        : 'text-topo-muted hover:text-topo-ink'
-                    }`}
-                  >
-                    km / m
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onConfigChange({ unitSystem: 'imperial' })}
-                    className={`px-2.5 py-1.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
-                      config.unitSystem === 'imperial'
-                        ? 'bg-topo-surface dark:bg-[#222823] text-topo-ink shadow-xs border border-topo-border/70'
-                        : 'text-topo-muted hover:text-topo-ink'
-                    }`}
-                  >
-                    mi / ft
-                  </button>
+                  {(
+                    [
+                      { value: 'metric', label: 'km / m' },
+                      { value: 'imperial', label: 'mi / ft' },
+                    ] as const
+                  ).map((opt) => {
+                    const isActive = config.unitSystem === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => onConfigChange({ unitSystem: opt.value })}
+                        className={`relative px-2.5 py-1.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+                          isActive
+                            ? 'text-topo-ink'
+                            : 'text-topo-muted hover:text-topo-ink'
+                        }`}
+                      >
+                        {isActive && (
+                          <motion.span
+                            layoutId="workbench-units-pill"
+                            transition={{
+                              type: 'spring',
+                              stiffness: 460,
+                              damping: 34,
+                            }}
+                            className="absolute inset-0 bg-topo-surface dark:bg-[#222823] rounded shadow-xs border border-topo-border/70"
+                          />
+                        )}
+                        <span className="relative z-10">{opt.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {currentSummary && waypoints.length >= 2 && (

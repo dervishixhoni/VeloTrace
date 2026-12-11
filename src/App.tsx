@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
   Activity,
   ChevronUp,
@@ -766,13 +767,20 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`py-4 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative py-4 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                   isActive
-                    ? 'border-trail-accent text-topo-ink'
-                    : 'border-transparent text-topo-muted hover:text-topo-ink'
+                    ? 'text-topo-ink'
+                    : 'text-topo-muted hover:text-topo-ink'
                 }`}
               >
                 {item.label}
+                {isActive && (
+                  <motion.span
+                    layoutId="desktop-nav-underline"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute left-0 right-0 bottom-0 h-0.5 bg-trail-accent"
+                  />
+                )}
               </button>
             );
           })}
@@ -792,49 +800,59 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
       </header>
 
       {/* Mobile hamburger drawer menu */}
-      {isMobileNavOpen && (
-        <div className="lg:hidden relative z-30">
-          <div
-            className="fixed inset-0 top-14 bg-black/35 z-20"
-            onClick={() => setIsMobileNavOpen(false)}
-          />
-          <nav
-            aria-label="Mobile workspace sections"
-            className="relative z-30 bg-topo-surface border-b border-topo-border shadow-lg px-3 py-2 flex flex-col gap-1"
-          >
-            {NAV_ITEMS.map((item) => {
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    setIsMobileNavOpen(false);
-                  }}
-                  className={`w-full text-left px-3 py-2.5 min-h-[44px] rounded-md text-sm font-medium transition-colors flex items-center justify-between ${
-                    isActive
-                      ? 'bg-topo-canvas text-trail-accent font-semibold'
-                      : 'text-topo-ink hover:bg-topo-canvas'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  {item.id === 'climbs' && climbs.length > 0 && (
-                    <span className="text-xs font-mono tabular-nums text-topo-muted">
-                      {climbs.length}
-                    </span>
-                  )}
-                  {item.id === 'saved' && driveRoutes.length > 0 && (
-                    <span className="text-xs font-mono tabular-nums text-topo-muted">
-                      {driveRoutes.length}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-      )}
+      <AnimatePresence>
+        {isMobileNavOpen && (
+          <div className="lg:hidden relative z-30">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="fixed inset-0 top-14 bg-black/35 z-20"
+              onClick={() => setIsMobileNavOpen(false)}
+            />
+            <motion.nav
+              initial={{ opacity: 0, y: -12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              aria-label="Mobile workspace sections"
+              className="relative z-30 bg-topo-surface border-b border-topo-border shadow-lg px-3 py-2 flex flex-col gap-1"
+            >
+              {NAV_ITEMS.map((item) => {
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setIsMobileNavOpen(false);
+                    }}
+                    className={`w-full text-left px-3 py-2.5 min-h-[44px] rounded-md text-sm font-medium transition-colors flex items-center justify-between ${
+                      isActive
+                        ? 'bg-topo-canvas text-trail-accent font-semibold'
+                        : 'text-topo-ink hover:bg-topo-canvas'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {item.id === 'climbs' && climbs.length > 0 && (
+                      <span className="text-xs font-mono tabular-nums text-topo-muted">
+                        {climbs.length}
+                      </span>
+                    )}
+                    {item.id === 'saved' && driveRoutes.length > 0 && (
+                      <span className="text-xs font-mono tabular-nums text-topo-muted">
+                        {driveRoutes.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </motion.nav>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Workspace Body: Map on Top on Mobile (< lg), Workbench Sidebar Left + Map/Chart Right on Desktop (lg:) */}
       <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 lg:overflow-hidden">
@@ -900,20 +918,34 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
 
             <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
               <div className="flex items-center gap-0.5 p-1 bg-topo-surface/95 backdrop-blur-xs border border-topo-border rounded-md shadow-sm">
-                {(['satellite', 'terrain', 'roadmap'] as const).map((type) => (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => setMapType(type)}
-                    className={`px-2.5 py-1 text-[11px] font-medium capitalize rounded transition-colors whitespace-nowrap ${
-                      mapType === type
-                        ? 'bg-topo-ink text-topo-canvas'
-                        : 'text-topo-muted hover:text-topo-ink'
-                    }`}
-                  >
-                    {type}
-                  </button>
-                ))}
+                {(['satellite', 'terrain', 'roadmap'] as const).map((type) => {
+                  const isActive = mapType === type;
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => setMapType(type)}
+                      className={`relative px-2.5 py-1 text-[11px] font-medium capitalize rounded transition-colors whitespace-nowrap ${
+                        isActive
+                          ? 'text-topo-canvas'
+                          : 'text-topo-muted hover:text-topo-ink'
+                      }`}
+                    >
+                      {isActive && (
+                        <motion.span
+                          layoutId="map-type-pill"
+                          transition={{
+                            type: 'spring',
+                            stiffness: 460,
+                            damping: 34,
+                          }}
+                          className="absolute inset-0 bg-topo-ink rounded"
+                        />
+                      )}
+                      <span className="relative z-10">{type}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               <button
@@ -1006,116 +1038,128 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
       </div>
 
       {/* Mobile Slide-Up Interactive Elevation Overlay Sheet */}
-      {isMobileElevationOpen && (
-        <div
-          className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end overscroll-y-contain"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="mobile-elevation-sheet-title"
-        >
+      <AnimatePresence>
+        {isMobileElevationOpen && (
           <div
-            className="fixed inset-0 bg-black/55 backdrop-blur-[1px] touch-none"
-            onClick={() => {
-              setIsMobileElevationOpen(false);
-              setHoveredPointIndex(null);
-            }}
-          />
-          <div
-            style={{
-              transform: `translateY(${sheetDragY}px)`,
-            }}
-            className={`relative z-10 w-full h-[76dvh] max-h-[86dvh] bg-topo-surface border-t border-topo-border rounded-t-2xl rounded-b-none shadow-2xl flex flex-col pb-[env(safe-area-inset-bottom)] overscroll-y-contain ${
-              isDraggingSheet ? '' : 'transition-transform duration-200 ease-out'
-            }`}
+            className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end overscroll-y-contain"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mobile-elevation-sheet-title"
           >
-            {/* Interactive Grab Handle & Sheet Header */}
-            <div
-              className="touch-none select-none cursor-grab active:cursor-grabbing shrink-0"
-              onPointerDown={(e) => {
-                sheetDragStartYRef.current = e.clientY;
-                sheetDragStartTimeRef.current = Date.now();
-                setIsDraggingSheet(true);
-                if (e.currentTarget.setPointerCapture) {
-                  try {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  } catch {
-                    // ignore unsupported capture
-                  }
-                }
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="fixed inset-0 bg-black/55 backdrop-blur-[1px] touch-none"
+              onClick={() => {
+                setIsMobileElevationOpen(false);
+                setHoveredPointIndex(null);
               }}
-              onPointerMove={(e) => {
-                if (sheetDragStartYRef.current === null) return;
-                const delta = Math.max(0, e.clientY - sheetDragStartYRef.current);
-                setSheetDragY(delta);
-              }}
-              onPointerUp={() => {
-                if (sheetDragStartYRef.current === null) return;
-                const elapsed = Date.now() - sheetDragStartTimeRef.current;
-                const shouldClose =
-                  sheetDragY > 95 || (sheetDragY > 36 && elapsed < 260);
-                sheetDragStartYRef.current = null;
-                setIsDraggingSheet(false);
-                if (shouldClose) {
-                  setSheetDragY(0);
-                  setIsMobileElevationOpen(false);
-                  setHoveredPointIndex(null);
-                } else {
-                  setSheetDragY(0);
-                }
-              }}
-              onPointerCancel={() => {
-                sheetDragStartYRef.current = null;
-                setIsDraggingSheet(false);
-                setSheetDragY(0);
-              }}
+            />
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: sheetDragY }}
+              exit={{ y: '100%' }}
+              transition={
+                isDraggingSheet
+                  ? { duration: 0 }
+                  : { type: 'spring', stiffness: 360, damping: 34, mass: 0.85 }
+              }
+              className="relative z-10 w-full h-[76dvh] max-h-[86dvh] bg-topo-surface border-t border-topo-border rounded-t-2xl rounded-b-none shadow-2xl flex flex-col pb-[env(safe-area-inset-bottom)] overscroll-y-contain"
             >
-              <div className="pt-3 pb-1.5 flex justify-center">
-                <div className="w-12 h-1.5 bg-topo-muted/45 rounded-full" />
-              </div>
-              <div className="px-4 pb-2.5 border-b border-topo-border flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <h2
-                    id="mobile-elevation-sheet-title"
-                    className="font-display text-sm font-bold text-topo-ink"
-                  >
-                    Elevation Profile
-                  </h2>
-                  <p className="text-[11px] text-topo-muted truncate">
-                    {routeName} · Tap graph or slide sideways to inspect
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => {
+              {/* Interactive Grab Handle & Sheet Header */}
+              <div
+                className="touch-none select-none cursor-grab active:cursor-grabbing shrink-0"
+                onPointerDown={(e) => {
+                  sheetDragStartYRef.current = e.clientY;
+                  sheetDragStartTimeRef.current = Date.now();
+                  setIsDraggingSheet(true);
+                  if (e.currentTarget.setPointerCapture) {
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // ignore unsupported capture
+                    }
+                  }
+                }}
+                onPointerMove={(e) => {
+                  if (sheetDragStartYRef.current === null) return;
+                  const delta = Math.max(
+                    0,
+                    e.clientY - sheetDragStartYRef.current
+                  );
+                  setSheetDragY(delta);
+                }}
+                onPointerUp={() => {
+                  if (sheetDragStartYRef.current === null) return;
+                  const elapsed = Date.now() - sheetDragStartTimeRef.current;
+                  const shouldClose =
+                    sheetDragY > 95 || (sheetDragY > 36 && elapsed < 260);
+                  sheetDragStartYRef.current = null;
+                  setIsDraggingSheet(false);
+                  if (shouldClose) {
+                    setSheetDragY(0);
                     setIsMobileElevationOpen(false);
                     setHoveredPointIndex(null);
-                  }}
-                  className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-md text-topo-muted hover:text-topo-ink hover:bg-topo-canvas transition-colors"
-                  aria-label="Close elevation profile"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                  } else {
+                    setSheetDragY(0);
+                  }
+                }}
+                onPointerCancel={() => {
+                  sheetDragStartYRef.current = null;
+                  setIsDraggingSheet(false);
+                  setSheetDragY(0);
+                }}
+              >
+                <div className="pt-3 pb-1.5 flex justify-center">
+                  <div className="w-12 h-1.5 bg-topo-muted/45 rounded-full" />
+                </div>
+                <div className="px-4 pb-2.5 border-b border-topo-border flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2
+                      id="mobile-elevation-sheet-title"
+                      className="font-display text-sm font-bold text-topo-ink"
+                    >
+                      Elevation Profile
+                    </h2>
+                    <p className="text-[11px] text-topo-muted truncate">
+                      {routeName} · Tap graph or slide sideways to inspect
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      setIsMobileElevationOpen(false);
+                      setHoveredPointIndex(null);
+                    }}
+                    className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-md text-topo-muted hover:text-topo-ink hover:bg-topo-canvas transition-colors"
+                    aria-label="Close elevation profile"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-            </div>
-            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-              <ElevationProfileChart
-                variant="sheet"
-                trackPoints={trackPoints}
-                summary={summary}
-                climbs={climbs}
-                unitSystem={config.unitSystem}
-                elevationSmoothing={config.elevationSmoothing}
-                isLoading={isLoading}
-                loadingStage={loadingStage}
-                selectedClimbIndex={selectedClimbIndex}
-                hoveredIndex={hoveredPointIndex}
-                onHoverPoint={setHoveredPointIndex}
-              />
-            </div>
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                <ElevationProfileChart
+                  variant="sheet"
+                  trackPoints={trackPoints}
+                  summary={summary}
+                  climbs={climbs}
+                  unitSystem={config.unitSystem}
+                  elevationSmoothing={config.elevationSmoothing}
+                  isLoading={isLoading}
+                  loadingStage={loadingStage}
+                  selectedClimbIndex={selectedClimbIndex}
+                  hoveredIndex={hoveredPointIndex}
+                  onHoverPoint={setHoveredPointIndex}
+                />
+              </div>
+            </motion.div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatePresence>
 
       {/* Confirmation Modal for Google Drive Overwrite or Delete */}
       {pendingDriveModal && (
@@ -1286,11 +1330,13 @@ export default function App() {
   }
 
   return (
-    <APIProvider
-      apiKey={MAPS_API_KEY}
-      libraries={['places', 'routes', 'elevation', 'marker']}
-    >
-      <WorkspaceShell quotaExceeded={quotaExceeded} />
-    </APIProvider>
+    <MotionConfig reducedMotion="user">
+      <APIProvider
+        apiKey={MAPS_API_KEY}
+        libraries={['places', 'routes', 'elevation', 'marker']}
+      >
+        <WorkspaceShell quotaExceeded={quotaExceeded} />
+      </APIProvider>
+    </MotionConfig>
   );
 }
