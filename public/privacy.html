@@ -27,7 +27,11 @@
         margin: 0;
         background: var(--bg);
         color: var(--ink);
-        font: 16px/1.6 system-ui, -apple-system, 'Segoe UI', sans-serif;
+        font:
+          16px/1.6 system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif;
       }
       main {
         max-width: 42rem;
@@ -67,9 +71,9 @@
 
       <p>
         VeloTrace is a private route builder that turns waypoints and Google
-        Maps links into GPX tracks with elevation profiles. Access is limited
-        to invited Google accounts. This page explains what data the app uses
-        and where it goes.
+        Maps links into GPX tracks with elevation profiles. Access is limited to
+        invited Google accounts. This page explains what data the app uses and
+        where it goes.
       </p>
 
       <h2>Signing in</h2>
@@ -91,12 +95,14 @@
           other files in your Drive.
         </li>
         <li>
-          To keep Drive connected, the server stores a Google refresh token
-          and your email address in an encrypted, HttpOnly cookie in your
-          browser for up to 180 days. It is not stored anywhere else.
-          Signing out of Drive in the app deletes the cookie. You can revoke
-          access for every browser at
-          <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.
+          To keep Drive connected, the server stores a Google refresh token and
+          your email address in an encrypted, HttpOnly cookie in your browser
+          for up to 180 days. It is not stored anywhere else. Signing out of
+          Drive in the app deletes the cookie. You can revoke access for every
+          browser at
+          <a href="https://myaccount.google.com/permissions"
+            >myaccount.google.com/permissions</a
+          >.
         </li>
       </ul>
 
@@ -105,14 +111,14 @@
         <li>
           Map display, place search, routing and elevation lookups are sent to
           Google Maps Platform, which handles them under the
-          <a href="https://policies.google.com/privacy">Google Privacy Policy</a>.
+          <a href="https://policies.google.com/privacy">Google Privacy Policy</a
+          >.
         </li>
         <li>
           When Google elevation data is unavailable, the server sends route
           coordinates (not your identity) to Open-Meteo (Copernicus DEM),
-          Open-Elevation or OpenTopoData. Recent coordinate-to-elevation
-          results are cached in server memory and are lost when the server
-          restarts.
+          Open-Elevation or OpenTopoData. Recent coordinate-to-elevation results
+          are cached in server memory and are lost when the server restarts.
         </li>
         <li>
           When you import a Google Maps link, the server fetches that link from
@@ -142,7 +148,9 @@
       <h2>Contact</h2>
       <p>
         Questions or deletion requests:
-        <a href="mailto:xhoni.dervishi.09@gmail.com">xhoni.dervishi.09@gmail.com</a>
+        <a href="mailto:xhoni.dervishi.09@gmail.com"
+          >xhoni.dervishi.09@gmail.com</a
+        >
       </p>
     </main>
   </body>

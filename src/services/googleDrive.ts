@@ -31,7 +31,9 @@ export interface DriveUser {
 }
 
 export class DriveAuthExpiredError extends Error {
-  constructor(message = 'Your Google Drive session expired. Please sign in again.') {
+  constructor(
+    message = 'Your Google Drive session expired. Please sign in again.'
+  ) {
     super(message);
     this.name = 'DriveAuthExpiredError';
   }
@@ -49,9 +51,13 @@ async function requestServerToken(): Promise<ServerTokenResult> {
   } catch {
     return { status: 'disconnected' };
   }
-  if (res.status === 404 || res.status === 501) return { status: 'unavailable' };
+  if (res.status === 404 || res.status === 501)
+    return { status: 'unavailable' };
   if (!res.ok) return { status: 'disconnected' };
-  const data = (await res.json()) as { accessToken: string; email: string | null };
+  const data = (await res.json()) as {
+    accessToken: string;
+    email: string | null;
+  };
   cachedAccessToken = data.accessToken;
   return {
     status: 'connected',
@@ -254,16 +260,22 @@ async function ensureVeloTraceFolderId(token: string): Promise<string> {
   const existing = await findVeloTraceFolderId(token);
   if (existing) return existing;
 
-  const res = await driveFetch('https://www.googleapis.com/drive/v3/files', token, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: VELOTRACE_FOLDER_NAME,
-      mimeType: 'application/vnd.google-apps.folder',
-    }),
-  });
+  const res = await driveFetch(
+    'https://www.googleapis.com/drive/v3/files',
+    token,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: VELOTRACE_FOLDER_NAME,
+        mimeType: 'application/vnd.google-apps.folder',
+      }),
+    }
+  );
   if (!res.ok) {
-    throw new Error('Failed to create VeloTrace Routes folder in Google Drive.');
+    throw new Error(
+      'Failed to create VeloTrace Routes folder in Google Drive.'
+    );
   }
   const created = (await res.json()) as DriveFileMeta;
   return created.id;
@@ -300,8 +312,15 @@ async function uploadOrUpdateDriveFile(params: {
   content: string;
   appProperties: Record<string, string>;
 }): Promise<DriveFileMeta> {
-  const { token, fileId, folderId, fileName, mimeType, content, appProperties } =
-    params;
+  const {
+    token,
+    fileId,
+    folderId,
+    fileName,
+    mimeType,
+    content,
+    appProperties,
+  } = params;
 
   const metadata: Record<string, unknown> = {
     name: fileName,
@@ -349,15 +368,16 @@ function normalizeLoadedRoute(
 
   return {
     id: parsed.id || jsonFile.id,
-    name:
-      parsed.name || jsonFile.name.replace(/\.json$/i, '') || 'Saved Route',
-    createdAt: parsed.createdAt || jsonFile.modifiedTime || new Date().toISOString(),
+    name: parsed.name || jsonFile.name.replace(/\.json$/i, '') || 'Saved Route',
+    createdAt:
+      parsed.createdAt || jsonFile.modifiedTime || new Date().toISOString(),
     updatedAt: jsonFile.modifiedTime || parsed.updatedAt,
     waypoints: parsed.waypoints,
     config: {
       travelMode,
       loopToStart: Boolean(parsed.config?.loopToStart),
-      unitSystem: parsed.config?.unitSystem === 'imperial' ? 'imperial' : 'metric',
+      unitSystem:
+        parsed.config?.unitSystem === 'imperial' ? 'imperial' : 'metric',
       exportDensity:
         parsed.config?.exportDensity === 'high' ? 'high' : 'standard',
       elevationSmoothing:
@@ -490,7 +510,9 @@ export async function deleteDriveRoutePair(
       { method: 'DELETE' }
     );
     if (!res.ok && res.status !== 404) {
-      throw new Error(`Failed to remove file from Google Drive (${res.status}).`);
+      throw new Error(
+        `Failed to remove file from Google Drive (${res.status}).`
+      );
     }
   }
 }

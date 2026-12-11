@@ -174,7 +174,8 @@ export function useRouteAndElevation(
 
       if (importedGpx.hasElevation) {
         const raw = importedGpx.rawPoints;
-        const firstValid = raw.find((p) => p.eleMeters !== null)?.eleMeters ?? 0;
+        const firstValid =
+          raw.find((p) => p.eleMeters !== null)?.eleMeters ?? 0;
         let lastEle = firstValid;
         pointsForTrack = raw.map((pt, idx) => {
           if (pt.eleMeters !== null) {
@@ -206,7 +207,10 @@ export function useRouteAndElevation(
           importedGpx.rawPoints.map((pt) => ({ lat: pt.lat, lng: pt.lng })),
           500
         );
-        const elevations = await fetchServerElevation(sampled, controller.signal);
+        const elevations = await fetchServerElevation(
+          sampled,
+          controller.signal
+        );
         pointsForTrack = sampled.map((pt, idx) => ({
           lat: pt.lat,
           lng: pt.lng,
@@ -258,10 +262,18 @@ export function useRouteAndElevation(
 
   const effectiveWaypoints: Waypoint[] =
     config.loopToStart && waypoints.length >= 2
-      ? [...waypoints, { ...waypoints[0], id: `${waypoints[0].id}_loop`, segmentMode: 'routed' }]
+      ? [
+          ...waypoints,
+          {
+            ...waypoints[0],
+            id: `${waypoints[0].id}_loop`,
+            segmentMode: 'routed',
+          },
+        ]
       : waypoints;
 
-  const normalizedMode = config.travelMode === 'DRIVING' ? 'DRIVING' : 'WALKING';
+  const normalizedMode =
+    config.travelMode === 'DRIVING' ? 'DRIVING' : 'WALKING';
   const waypointsKey = serializeWaypointsKey(effectiveWaypoints);
   const requestKey =
     !importedGpx && effectiveWaypoints.length >= 2
@@ -355,14 +367,19 @@ export function useRouteAndElevation(
                 durationMillis: 0,
               });
               if (mergedViewport) {
-                mergedViewport.extend({ lat: plan.from.lat, lng: plan.from.lng });
+                mergedViewport.extend({
+                  lat: plan.from.lat,
+                  lng: plan.from.lng,
+                });
                 mergedViewport.extend({ lat: plan.to.lat, lng: plan.to.lng });
               }
               continue;
             }
 
             if (!routesLib) {
-              return { emptyError: 'Google Maps routing library is still loading.' };
+              return {
+                emptyError: 'Google Maps routing library is still loading.',
+              };
             }
 
             const origin = {
@@ -435,7 +452,10 @@ export function useRouteAndElevation(
             configRef.current.exportDensity === 'high' ? 600 : 360;
           const totalPathMeters = Math.max(
             1,
-            rawSegments.reduce((sum, s) => sum + measurePolylineMeters(s.path), 0)
+            rawSegments.reduce(
+              (sum, s) => sum + measurePolylineMeters(s.path),
+              0
+            )
           );
 
           const sampledTagged: Array<

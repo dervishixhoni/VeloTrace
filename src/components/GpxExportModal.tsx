@@ -254,7 +254,10 @@ export function GpxExportModal({
                   </span>
                   {' · '}
                   Gain{' '}
-                  {formatElevation(summary.rawElevationGainMeters, unitSystem)}{' '}
+                  {formatElevation(
+                    summary.rawElevationGainMeters,
+                    unitSystem
+                  )}{' '}
                   →{' '}
                   <span className="text-topo-ink font-medium">
                     {formatElevation(summary.elevationGainMeters, unitSystem)}

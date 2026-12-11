@@ -139,8 +139,12 @@ async function resolveGoogleMapsShortlink(startUrl: string): Promise<string> {
       ) {
         const html = await response.text();
         const canonicalMatch =
-          html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i) ??
-          html.match(/<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)["']/i);
+          html.match(
+            /<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i
+          ) ??
+          html.match(
+            /<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)["']/i
+          );
         if (canonicalMatch?.[1]) {
           const candidate = await assertSafeGoogleMapsUrl(canonicalMatch[1]);
           return candidate.toString();
@@ -557,7 +561,9 @@ async function googleTokenRequest(params: Record<string, string>): Promise<{
   };
   if (!resp.ok || !data.access_token) {
     throw new DriveTokenError(
-      data.error_description || data.error || `Token request failed (${resp.status})`,
+      data.error_description ||
+        data.error ||
+        `Token request failed (${resp.status})`,
       data.error
     );
   }
@@ -657,7 +663,10 @@ async function createServer() {
       let source = 'copernicus-dem';
 
       if (mapsKey && !googleElevationRestDenied) {
-        fetchedMissing = await fetchGoogleElevationChunks(missingCoords, mapsKey);
+        fetchedMissing = await fetchGoogleElevationChunks(
+          missingCoords,
+          mapsKey
+        );
         if (fetchedMissing) {
           source = 'google';
         }
@@ -695,7 +704,9 @@ async function createServer() {
   app.post('/api/resolve-maps-url', async (req, res) => {
     const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
     if (!rawUrl || rawUrl.length > 2048) {
-      res.status(400).json({ error: 'Please provide a valid Google Maps URL.' });
+      res
+        .status(400)
+        .json({ error: 'Please provide a valid Google Maps URL.' });
       return;
     }
 
@@ -711,11 +722,15 @@ async function createServer() {
         return;
       }
 
-      const resolvedUrl = await resolveGoogleMapsShortlink(validated.toString());
+      const resolvedUrl = await resolveGoogleMapsShortlink(
+        validated.toString()
+      );
       res.json({ resolvedUrl });
     } catch (err: unknown) {
       const message =
-        err instanceof Error ? err.message : 'Unable to resolve Google Maps URL.';
+        err instanceof Error
+          ? err.message
+          : 'Unable to resolve Google Maps URL.';
       res.status(400).json({ error: message });
     }
   });
@@ -727,7 +742,11 @@ async function createServer() {
       return;
     }
     const state = crypto.randomBytes(16).toString('base64url');
-    res.cookie(DRIVE_STATE_COOKIE, state, driveCookieOptions(req, 10 * 60 * 1000));
+    res.cookie(
+      DRIVE_STATE_COOKIE,
+      state,
+      driveCookieOptions(req, 10 * 60 * 1000)
+    );
     const params = new URLSearchParams({
       client_id: cfg.clientId,
       redirect_uri: `${req.protocol}://${req.get('host')}/api/drive/callback`,
@@ -772,7 +791,11 @@ async function createServer() {
         email: emailFromIdToken(tokens.id_token),
         iap: iapUserEmail(req),
       };
-      res.cookie(DRIVE_COOKIE, sealDriveSession(session, cfg.key), driveCookieOptions(req));
+      res.cookie(
+        DRIVE_COOKIE,
+        sealDriveSession(session, cfg.key),
+        driveCookieOptions(req)
+      );
       res.type('html').send(driveCallbackPage(true));
     } catch (err: unknown) {
       console.error('Drive OAuth callback failed:', err);
@@ -784,7 +807,9 @@ async function createServer() {
     res.set('Cache-Control', 'no-store');
     const cfg = driveOAuthConfig();
     if (!cfg) {
-      res.status(501).json({ error: 'Google Drive sign-in is not configured.' });
+      res
+        .status(501)
+        .json({ error: 'Google Drive sign-in is not configured.' });
       return;
     }
     const session = readDriveSession(req, cfg.key);
@@ -802,7 +827,11 @@ async function createServer() {
         grant_type: 'refresh_token',
       });
       // Slide the expiry so a browser in regular use stays connected.
-      res.cookie(DRIVE_COOKIE, sealDriveSession(session, cfg.key), driveCookieOptions(req));
+      res.cookie(
+        DRIVE_COOKIE,
+        sealDriveSession(session, cfg.key),
+        driveCookieOptions(req)
+      );
       res.json({
         accessToken: tokens.access_token,
         expiresIn: tokens.expires_in,

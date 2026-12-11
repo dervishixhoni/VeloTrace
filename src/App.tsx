@@ -12,10 +12,7 @@ import {
 import { ElevationProfileChart } from './components/ElevationProfileChart';
 import { GpxExportModal } from './components/GpxExportModal';
 import { RouteMapCanvas } from './components/RouteMapCanvas';
-import {
-  RouteWorkbench,
-  type WorkbenchTab,
-} from './components/RouteWorkbench';
+import { RouteWorkbench, type WorkbenchTab } from './components/RouteWorkbench';
 import { useRouteAndElevation } from './hooks/useRouteAndElevation';
 import {
   deleteDriveRoutePair,
@@ -271,7 +268,9 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
         },
         () => {
           if (manualTrigger) {
-            showToast('Location permission unavailable. Search or pan the map.');
+            showToast(
+              'Location permission unavailable. Search or pan the map.'
+            );
           }
         },
         { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
@@ -359,24 +358,21 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
     });
   }, []);
 
-  const handleReorderWaypoint = useCallback(
-    (from: number, to: number) => {
-      if (from === to) return;
-      setImportedGpx(null);
-      setSelectedClimbIndex(null);
-      setWaypoints((prev) => {
-        if (to < 0 || to >= prev.length) return prev;
-        const copy = [...prev];
-        const [item] = copy.splice(from, 1);
-        copy.splice(to, 0, item);
-        if (copy.length > 0 && copy[0].segmentMode === 'direct') {
-          copy[0] = { ...copy[0], segmentMode: 'routed' };
-        }
-        return copy;
-      });
-    },
-    []
-  );
+  const handleReorderWaypoint = useCallback((from: number, to: number) => {
+    if (from === to) return;
+    setImportedGpx(null);
+    setSelectedClimbIndex(null);
+    setWaypoints((prev) => {
+      if (to < 0 || to >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(from, 1);
+      copy.splice(to, 0, item);
+      if (copy.length > 0 && copy[0].segmentMode === 'direct') {
+        copy[0] = { ...copy[0], segmentMode: 'routed' };
+      }
+      return copy;
+    });
+  }, []);
 
   const handleReverseWaypoints = useCallback(() => {
     setImportedGpx(null);
@@ -469,7 +465,9 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
           overwriteExisting,
         });
         setDriveRoutes((prev) => {
-          const without = prev.filter((r) => r.driveFileId !== saved.driveFileId);
+          const without = prev.filter(
+            (r) => r.driveFileId !== saved.driveFileId
+          );
           return [saved, ...without];
         });
         showToast(`Saved "${saved.name}" (.gpx + .json) to Google Drive.`);
@@ -480,7 +478,9 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
           showToast('Google Drive session expired. Please sign in again.');
         } else {
           const msg =
-            err instanceof Error ? err.message : 'Failed to save to Google Drive.';
+            err instanceof Error
+              ? err.message
+              : 'Failed to save to Google Drive.';
           setDriveError(msg);
           showToast(msg);
         }
@@ -652,9 +652,7 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
           (r) => r.driveFileId !== pendingDriveModal.route.driveFileId
         )
       );
-      showToast(
-        `Deleted "${pendingDriveModal.route.name}" from Google Drive.`
-      );
+      showToast(`Deleted "${pendingDriveModal.route.name}" from Google Drive.`);
       setPendingDriveModal(null);
     } catch (err: unknown) {
       if (err instanceof DriveAuthExpiredError) {
@@ -704,9 +702,7 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
             onClick={() => setIsMobileNavOpen((open) => !open)}
             className="lg:hidden min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center rounded-md text-topo-ink hover:bg-topo-canvas transition-colors"
             aria-label={
-              isMobileNavOpen
-                ? 'Close navigation menu'
-                : 'Open navigation menu'
+              isMobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'
             }
             aria-expanded={isMobileNavOpen}
           >
@@ -1199,9 +1195,9 @@ export default function App() {
             Google Maps API Key Required
           </h1>
           <p className="text-sm text-topo-muted leading-relaxed">
-            Configure <span className="font-mono">VITE_GOOGLE_MAPS_API_KEY</span>{' '}
-            to load interactive terrain maps, cycling routes, and elevation
-            profiling.
+            Configure{' '}
+            <span className="font-mono">VITE_GOOGLE_MAPS_API_KEY</span> to load
+            interactive terrain maps, cycling routes, and elevation profiling.
           </p>
         </div>
       </div>

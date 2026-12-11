@@ -95,8 +95,7 @@ export function ElevationProfileChart({
     const paddedSpan = paddedMax - paddedMin || 1;
 
     const coords = trackPoints.map((pt) => {
-      const x =
-        padLeft + (pt.cumulativeDistanceMeters / totalDist) * plotWidth;
+      const x = padLeft + (pt.cumulativeDistanceMeters / totalDist) * plotWidth;
       const y =
         padTop +
         plotHeight -
@@ -189,10 +188,7 @@ export function ElevationProfileChart({
     if (!svgRef.current || !chartModel) return;
     const rect = svgRef.current.getBoundingClientRect();
     const relX = ((clientX - rect.left) / rect.width) * chartWidth;
-    const clampedRatio = Math.max(
-      0,
-      Math.min(1, (relX - padLeft) / plotWidth)
-    );
+    const clampedRatio = Math.max(0, Math.min(1, (relX - padLeft) / plotWidth));
     const targetDist = clampedRatio * chartModel.totalDist;
 
     let closestIdx = 0;
@@ -214,7 +210,7 @@ export function ElevationProfileChart({
 
   const selectedClimb =
     selectedClimbIndex !== null
-      ? climbs.find((c) => c.index === selectedClimbIndex) ?? null
+      ? (climbs.find((c) => c.index === selectedClimbIndex) ?? null)
       : null;
 
   const showRawDiff =
@@ -248,7 +244,8 @@ export function ElevationProfileChart({
               ·
             </span>
             <span className="text-topo-muted">
-              -{formatElevation(summary.elevationLossMeters, unitSystem)} descent
+              -{formatElevation(summary.elevationLossMeters, unitSystem)}{' '}
+              descent
             </span>
             <span className="text-topo-muted" aria-hidden="true">
               ·
@@ -303,7 +300,9 @@ export function ElevationProfileChart({
               <span className="text-topo-muted" aria-hidden="true">
                 ·
               </span>
-              <span>{formatElevation(activePoint.pt.eleMeters, unitSystem)}</span>
+              <span>
+                {formatElevation(activePoint.pt.eleMeters, unitSystem)}
+              </span>
               <span className="text-topo-muted" aria-hidden="true">
                 ·
               </span>
@@ -490,7 +489,8 @@ export function ElevationProfileChart({
             </svg>
           ) : (
             <div className="h-full flex items-center justify-center text-xs text-topo-muted text-center px-4">
-              Elevation profile and grade bands will appear here once a route is loaded.
+              Elevation profile and grade bands will appear here once a route is
+              loaded.
             </div>
           )}
         </div>

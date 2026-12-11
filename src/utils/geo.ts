@@ -10,7 +10,10 @@ import type {
 
 const EARTH_RADIUS_METERS = 6371000;
 
-export function haversineDistanceMeters(a: LatLngPoint, b: LatLngPoint): number {
+export function haversineDistanceMeters(
+  a: LatLngPoint,
+  b: LatLngPoint
+): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
   const dLat = toRad(b.lat - a.lat);
   const dLng = toRad(b.lng - a.lng);
@@ -19,8 +22,7 @@ export function haversineDistanceMeters(a: LatLngPoint, b: LatLngPoint): number 
 
   const sinLat = Math.sin(dLat / 2);
   const sinLng = Math.sin(dLng / 2);
-  const h =
-    sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLng * sinLng;
+  const h = sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLng * sinLng;
   return 2 * EARTH_RADIUS_METERS * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
@@ -41,7 +43,10 @@ export function interpolateDirectSegment(
       { lat: to.lat, lng: to.lng },
     ];
   }
-  const steps = Math.max(2, Math.min(maxSteps, Math.ceil(dist / spacingMeters)));
+  const steps = Math.max(
+    2,
+    Math.min(maxSteps, Math.ceil(dist / spacingMeters))
+  );
   const pts: LatLngPoint[] = [];
   for (let i = 0; i <= steps; i += 1) {
     const t = i / steps;
@@ -350,7 +355,9 @@ export function summarizeTrack(
   };
 }
 
-export function detectClimbSegments(track: ElevationTrackPoint[]): ClimbSegment[] {
+export function detectClimbSegments(
+  track: ElevationTrackPoint[]
+): ClimbSegment[] {
   if (track.length < 4) return [];
 
   const climbs: ClimbSegment[] = [];

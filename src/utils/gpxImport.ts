@@ -53,7 +53,8 @@ export function parseGpxXmlString(
     }
 
     const eleText = node.querySelector('ele')?.textContent?.trim();
-    const eleVal = eleText !== undefined && eleText !== '' ? Number(eleText) : NaN;
+    const eleVal =
+      eleText !== undefined && eleText !== '' ? Number(eleText) : NaN;
     const hasEle = Number.isFinite(eleVal);
     if (hasEle) eleCount += 1;
 

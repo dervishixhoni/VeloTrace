@@ -452,11 +452,7 @@ export function RouteMapCanvas({
           const isStart = idx === 0;
           const isFinish = idx === waypoints.length - 1 && waypoints.length > 1;
           const isDirect = idx > 0 && wp.segmentMode === 'direct';
-          const badgeLabel = isStart
-            ? 'S'
-            : isFinish
-              ? 'F'
-              : String(idx + 1);
+          const badgeLabel = isStart ? 'S' : isFinish ? 'F' : String(idx + 1);
 
           return (
             <AdvancedMarker

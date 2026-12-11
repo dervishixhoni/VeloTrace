@@ -32,7 +32,10 @@ function cleanPlaceLabel(segment: string): string {
   }
 }
 
-function detectTravelMode(urlStr: string, urlObj: URL): SupportedTravelMode | undefined {
+function detectTravelMode(
+  urlStr: string,
+  urlObj: URL
+): SupportedTravelMode | undefined {
   const queryMode = (
     urlObj.searchParams.get('travelmode') ||
     urlObj.searchParams.get('dirflg') ||
@@ -54,7 +57,9 @@ function detectTravelMode(urlStr: string, urlObj: URL): SupportedTravelMode | un
 /**
  * Extracts exact !1d<lng>!2d<lat> coordinate pairs embedded in Google Maps /dir/.../data=... URLs.
  */
-function extractDataCoordinates(dataPart: string): Array<{ lat: number; lng: number }> {
+function extractDataCoordinates(
+  dataPart: string
+): Array<{ lat: number; lng: number }> {
   const coords: Array<{ lat: number; lng: number }> = [];
   const regex = /!1d(-?\d+(?:\.\d+)?)!2d(-?\d+(?:\.\d+)?)/g;
   let match: RegExpExecArray | null;
@@ -106,7 +111,9 @@ export async function parseGoogleMapsUrl(
       error?: string;
     };
     if (!response.ok || !payload.resolvedUrl) {
-      throw new Error(payload.error || 'Could not expand Google Maps shortlink.');
+      throw new Error(
+        payload.error || 'Could not expand Google Maps shortlink.'
+      );
     }
     expandedUrl = payload.resolvedUrl;
     parsedUrl = new URL(expandedUrl);
@@ -118,7 +125,8 @@ export async function parseGoogleMapsUrl(
   const originParam =
     parsedUrl.searchParams.get('origin') || parsedUrl.searchParams.get('saddr');
   const destParam =
-    parsedUrl.searchParams.get('destination') || parsedUrl.searchParams.get('daddr');
+    parsedUrl.searchParams.get('destination') ||
+    parsedUrl.searchParams.get('daddr');
   if (originParam || destParam) {
     const rawStops: string[] = [];
     if (originParam) rawStops.push(originParam);

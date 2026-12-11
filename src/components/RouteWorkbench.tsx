@@ -28,11 +28,7 @@ import type {
   SupportedTravelMode,
   Waypoint,
 } from '../types/route';
-import {
-  formatDistance,
-  formatElevation,
-  getGradeColor,
-} from '../utils/geo';
+import { formatDistance, formatElevation, getGradeColor } from '../utils/geo';
 import { parseGpxXmlString } from '../utils/gpxImport';
 import { parseGoogleMapsUrl } from '../utils/mapsUrlParser';
 import { notifyQuotaExceededIfRelevant } from '../utils/quota';
@@ -370,9 +366,7 @@ export function RouteWorkbench({
     } catch (err: unknown) {
       notifyQuotaExceededIfRelevant(err);
       setImportError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to import Google Maps URL.'
+        err instanceof Error ? err.message : 'Failed to import Google Maps URL.'
       );
     } finally {
       setIsImportingUrl(false);
@@ -622,7 +616,9 @@ export function RouteWorkbench({
                       >
                         <button
                           type="button"
-                          onPointerDown={(e) => handleStopGripPointerDown(e, idx)}
+                          onPointerDown={(e) =>
+                            handleStopGripPointerDown(e, idx)
+                          }
                           onPointerMove={handleStopGripPointerMove}
                           onPointerUp={(e) => finishStopDrag(e, true)}
                           onPointerCancel={(e) => finishStopDrag(e, false)}
@@ -988,7 +984,10 @@ export function RouteWorkbench({
                       </div>
                       <div className="mt-1.5 text-[11px] font-mono tabular-nums text-topo-muted flex items-center gap-2">
                         <span>
-                          {formatDistance(climb.lengthMeters, config.unitSystem)}
+                          {formatDistance(
+                            climb.lengthMeters,
+                            config.unitSystem
+                          )}
                         </span>
                         <span>·</span>
                         <span>
@@ -1120,7 +1119,11 @@ export function RouteWorkbench({
                   </div>
                 ) : driveRoutes.length === 0 ? (
                   <div className="p-4 border border-dashed border-topo-border rounded-md bg-topo-canvas/60 text-xs text-topo-muted leading-relaxed">
-                    No routes found in your <span className="font-medium text-topo-ink">VeloTrace Routes</span> folder yet. Build a route and click Save to Drive.
+                    No routes found in your{' '}
+                    <span className="font-medium text-topo-ink">
+                      VeloTrace Routes
+                    </span>{' '}
+                    folder yet. Build a route and click Save to Drive.
                   </div>
                 ) : (
                   <div className="divide-y divide-topo-border border border-topo-border rounded-md bg-topo-surface">

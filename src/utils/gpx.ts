@@ -50,10 +50,7 @@ export function buildGpx11String({
       `Cycling route exported from VeloTrace (${trackPoints.length} trackpoints with elevation).`
   );
   const isoTime = new Date().toISOString();
-  const trackType =
-    travelMode === 'DRIVING'
-      ? 'driving'
-      : 'cycling';
+  const trackType = travelMode === 'DRIVING' ? 'driving' : 'cycling';
 
   const lines: string[] = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -117,7 +114,9 @@ export function sanitizeFilename(name: string): string {
 }
 
 export function downloadGpxFile(filename: string, xmlContent: string): void {
-  const blob = new Blob([xmlContent], { type: 'application/gpx+xml;charset=utf-8' });
+  const blob = new Blob([xmlContent], {
+    type: 'application/gpx+xml;charset=utf-8',
+  });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
