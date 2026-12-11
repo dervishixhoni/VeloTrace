@@ -1,0 +1,447 @@
+import { useMemo, useRef, useState } from 'react';
+import type {
+  ClimbSegment,
+  ElevationSmoothing,
+  ElevationTrackPoint,
+  RouteSummary,
+  UnitSystem,
+} from '../types/route';
+import {
+  formatDistance,
+  formatDuration,
+  formatElevation,
+  getGradeColor,
+} from '../utils/geo';
+
+interface ElevationProfileChartProps {
+  trackPoints: ElevationTrackPoint[];
+  summary: RouteSummary | null;
+  climbs: ClimbSegment[];
+  unitSystem: UnitSystem;
+  elevationSmoothing: ElevationSmoothing;
+  isLoading: boolean;
+  loadingStage: 'routing' | 'elevation' | null;
+  selectedClimbIndex: number | null;
+  hoveredIndex: number | null;
+  onHoverPoint: (index: number | null) => void;
+}
+
+export function ElevationProfileChart({
+  trackPoints,
+  summary,
+  climbs,
+  unitSystem,
+  elevationSmoothing,
+  isLoading,
+  loadingStage,
+  selectedClimbIndex,
+  hoveredIndex,
+  onHoverPoint,
+}: ElevationProfileChartProps) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [chartWidth] = useState(1000);
+  const chartHeight = 148;
+  const padLeft = 52;
+  const padRight = 16;
+  const padTop = 14;
+  const padBottom = 24;
+
+  const plotWidth = chartWidth - padLeft - padRight;
+  const plotHeight = chartHeight - padTop - padBottom;
+
+  const chartModel = useMemo(() => {
+    if (trackPoints.length < 2) return null;
+
+    const totalDist =
+      trackPoints[trackPoints.length - 1].cumulativeDistanceMeters || 1;
+    let minEle = trackPoints[0].eleMeters;
+    let maxEle = trackPoints[0].eleMeters;
+    for (const pt of trackPoints) {
+      if (pt.eleMeters < minEle) minEle = pt.eleMeters;
+      if (pt.eleMeters > maxEle) maxEle = pt.eleMeters;
+      if (elevationSmoothing !== 'raw') {
+        if (pt.rawEleMeters < minEle) minEle = pt.rawEleMeters;
+        if (pt.rawEleMeters > maxEle) maxEle = pt.rawEleMeters;
+      }
+    }
+
+    const eleSpan = Math.max(20, maxEle - minEle);
+    const paddedMin = minEle - eleSpan * 0.08;
+    const paddedMax = maxEle + eleSpan * 0.12;
+    const paddedSpan = paddedMax - paddedMin || 1;
+
+    const coords = trackPoints.map((pt) => {
+      const x =
+        padLeft + (pt.cumulativeDistanceMeters / totalDist) * plotWidth;
+      const y =
+        padTop +
+        plotHeight -
+        ((pt.eleMeters - paddedMin) / paddedSpan) * plotHeight;
+      const rawY =
+        padTop +
+        plotHeight -
+        ((pt.rawEleMeters - paddedMin) / paddedSpan) * plotHeight;
+      return { x, y, rawY, pt };
+    });
+
+    const linePath = coords
+      .map(
+        (c, idx) =>
+          `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`
+      )
+      .join(' ');
+
+    const rawLinePath = coords
+      .map(
+        (c, idx) =>
+          `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.rawY.toFixed(1)}`
+      )
+      .join(' ');
+
+    const segments: Array<{ path: string; color: string }> = [];
+    if (coords.length > 1) {
+      let currentBandColor = getGradeColor(coords[1].pt.gradePercent);
+      let segmentPts: Array<{ x: number; y: number }> = [coords[0]];
+
+      for (let i = 1; i < coords.length; i += 1) {
+        const bandColor = getGradeColor(coords[i].pt.gradePercent);
+        if (bandColor !== currentBandColor && segmentPts.length >= 2) {
+          const first = segmentPts[0];
+          const last = segmentPts[segmentPts.length - 1];
+          const poly = [
+            `M ${first.x.toFixed(1)} ${(padTop + plotHeight).toFixed(1)}`,
+            ...segmentPts.map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`),
+            `L ${last.x.toFixed(1)} ${(padTop + plotHeight).toFixed(1)}`,
+            'Z',
+          ].join(' ');
+          segments.push({ path: poly, color: currentBandColor });
+          currentBandColor = bandColor;
+          segmentPts = [coords[i - 1], coords[i]];
+        } else {
+          segmentPts.push(coords[i]);
+        }
+      }
+      if (segmentPts.length >= 2) {
+        const first = segmentPts[0];
+        const last = segmentPts[segmentPts.length - 1];
+        const poly = [
+          `M ${first.x.toFixed(1)} ${(padTop + plotHeight).toFixed(1)}`,
+          ...segmentPts.map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`),
+          `L ${last.x.toFixed(1)} ${(padTop + plotHeight).toFixed(1)}`,
+          'Z',
+        ].join(' ');
+        segments.push({ path: poly, color: currentBandColor });
+      }
+    }
+
+    const yTicks = [0, 0.5, 1].map((ratio) => {
+      const ele = paddedMin + ratio * paddedSpan;
+      const y = padTop + plotHeight - ratio * plotHeight;
+      return { ele, y };
+    });
+
+    const xTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+      const dist = ratio * totalDist;
+      const x = padLeft + ratio * plotWidth;
+      return { dist, x };
+    });
+
+    return {
+      totalDist,
+      coords,
+      linePath,
+      rawLinePath,
+      segments,
+      yTicks,
+      xTicks,
+    };
+  }, [trackPoints, plotWidth, plotHeight, elevationSmoothing]);
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!svgRef.current || !chartModel) return;
+    const rect = svgRef.current.getBoundingClientRect();
+    const relX = ((e.clientX - rect.left) / rect.width) * chartWidth;
+    const clampedRatio = Math.max(
+      0,
+      Math.min(1, (relX - padLeft) / plotWidth)
+    );
+    const targetDist = clampedRatio * chartModel.totalDist;
+
+    let closestIdx = 0;
+    let closestDelta = Infinity;
+    for (let i = 0; i < trackPoints.length; i += 1) {
+      const d = Math.abs(trackPoints[i].cumulativeDistanceMeters - targetDist);
+      if (d < closestDelta) {
+        closestDelta = d;
+        closestIdx = i;
+      }
+    }
+    onHoverPoint(closestIdx);
+  };
+
+  const activePoint =
+    hoveredIndex !== null && chartModel?.coords[hoveredIndex]
+      ? chartModel.coords[hoveredIndex]
+      : null;
+
+  const selectedClimb =
+    selectedClimbIndex !== null
+      ? climbs.find((c) => c.index === selectedClimbIndex) ?? null
+      : null;
+
+  const showRawDiff =
+    summary &&
+    elevationSmoothing !== 'raw' &&
+    summary.rawMaxGradePercent - summary.maxGradePercent >= 1.0;
+
+  return (
+    <section
+      aria-label="Route elevation profile"
+      className="h-[224px] shrink-0 bg-white border-t border-topo-border flex flex-col select-none"
+    >
+      {/* Top metric summary strip */}
+      <div className="px-4 py-2 border-b border-topo-border/80 flex flex-wrap items-center justify-between gap-4 text-xs">
+        {summary && trackPoints.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-topo-ink font-mono tabular-nums">
+            <span className="font-semibold">
+              {formatDistance(summary.distanceMeters, unitSystem)}
+            </span>
+            <span className="text-topo-muted" aria-hidden="true">
+              ·
+            </span>
+            <span className="text-emerald-700 font-medium">
+              +{formatElevation(summary.elevationGainMeters, unitSystem)} climb
+            </span>
+            <span className="text-topo-muted" aria-hidden="true">
+              ·
+            </span>
+            <span className="text-topo-muted">
+              -{formatElevation(summary.elevationLossMeters, unitSystem)} descent
+            </span>
+            <span className="text-topo-muted" aria-hidden="true">
+              ·
+            </span>
+            <span>
+              Max {summary.maxGradePercent.toFixed(1)}%
+              {showRawDiff && (
+                <span className="text-topo-muted font-normal">
+                  {' '}
+                  (raw {summary.rawMaxGradePercent.toFixed(1)}%)
+                </span>
+              )}
+            </span>
+            <span className="text-topo-muted" aria-hidden="true">
+              ·
+            </span>
+            <span className="text-topo-muted">
+              {formatElevation(summary.minElevationMeters, unitSystem)} –{' '}
+              {formatElevation(summary.maxElevationMeters, unitSystem)}
+            </span>
+            {summary.durationMillis > 0 && (
+              <>
+                <span className="text-topo-muted" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-topo-muted">
+                  Est. {formatDuration(summary.durationMillis)}
+                </span>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="text-topo-muted">
+            {isLoading
+              ? loadingStage === 'elevation'
+                ? 'Sampling elevation along road geometry...'
+                : 'Computing route geometry...'
+              : 'Add at least 2 waypoints, paste a Google Maps link, or upload a GPX file.'}
+          </div>
+        )}
+
+        {/* Grade legend or active cursor readout */}
+        <div className="flex items-center gap-3 font-mono tabular-nums text-[11px]">
+          {activePoint ? (
+            <div className="flex items-center gap-2.5 text-topo-ink font-medium">
+              <span>
+                {formatDistance(
+                  activePoint.pt.cumulativeDistanceMeters,
+                  unitSystem
+                )}
+              </span>
+              <span className="text-topo-muted" aria-hidden="true">
+                ·
+              </span>
+              <span>{formatElevation(activePoint.pt.eleMeters, unitSystem)}</span>
+              <span className="text-topo-muted" aria-hidden="true">
+                ·
+              </span>
+              <span
+                style={{
+                  color: getGradeColor(activePoint.pt.gradePercent),
+                }}
+              >
+                {activePoint.pt.gradePercent >= 0 ? '+' : ''}
+                {activePoint.pt.gradePercent.toFixed(1)}%
+              </span>
+            </div>
+          ) : (
+            <div className="hidden sm:flex items-center gap-3 text-topo-muted">
+              <span className="flex items-center gap-1">
+                <span className="inline-block w-2.5 h-1.5 rounded-xs bg-[#16A34A]" />
+                &lt;4%
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="inline-block w-2.5 h-1.5 rounded-xs bg-[#D97706]" />
+                4–8%
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="inline-block w-2.5 h-1.5 rounded-xs bg-[#EA580C]" />
+                8–12%
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="inline-block w-2.5 h-1.5 rounded-xs bg-[#DC2626]" />
+                12%+
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Chart body */}
+      <div className="relative flex-1 min-h-0 px-2 py-1">
+        {isLoading && (
+          <div className="absolute inset-0 z-10 bg-white/80 backdrop-blur-[1px] flex items-center justify-center">
+            <div className="w-[94%] h-[78%] rounded bg-topo-canvas border border-topo-border animate-pulse flex items-center justify-center text-xs text-topo-muted font-medium">
+              {loadingStage === 'elevation'
+                ? 'Querying terrain elevation samples...'
+                : 'Calculating route polyline...'}
+            </div>
+          </div>
+        )}
+
+        {chartModel ? (
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+            preserveAspectRatio="none"
+            className="w-full h-full cursor-crosshair overflow-visible"
+            onPointerMove={handlePointerMove}
+            onPointerLeave={() => onHoverPoint(null)}
+          >
+            {chartModel.yTicks.map((tick, idx) => (
+              <g key={idx}>
+                <line
+                  x1={padLeft}
+                  y1={tick.y}
+                  x2={chartWidth - padRight}
+                  y2={tick.y}
+                  stroke="#E2E6DE"
+                  strokeDasharray="3 3"
+                  strokeWidth={1}
+                />
+                <text
+                  x={padLeft - 6}
+                  y={tick.y + 3}
+                  textAnchor="end"
+                  className="fill-[#5A635C] text-[10px] font-mono"
+                >
+                  {formatElevation(tick.ele, unitSystem)}
+                </text>
+              </g>
+            ))}
+
+            {selectedClimb &&
+              chartModel.coords[selectedClimb.startIndex] &&
+              chartModel.coords[selectedClimb.endIndex] && (
+                <rect
+                  x={chartModel.coords[selectedClimb.startIndex].x}
+                  y={padTop}
+                  width={Math.max(
+                    4,
+                    chartModel.coords[selectedClimb.endIndex].x -
+                      chartModel.coords[selectedClimb.startIndex].x
+                  )}
+                  height={plotHeight}
+                  fill="#EA580C"
+                  fillOpacity={0.1}
+                />
+              )}
+
+            {chartModel.segments.map((seg, idx) => (
+              <path
+                key={idx}
+                d={seg.path}
+                fill={seg.color}
+                fillOpacity={0.22}
+              />
+            ))}
+
+            {/* Faint dashed raw DEM baseline when smoothing is active */}
+            {elevationSmoothing !== 'raw' && (
+              <path
+                d={chartModel.rawLinePath}
+                fill="none"
+                stroke="#94A3B8"
+                strokeWidth={1}
+                strokeDasharray="2 3"
+                strokeOpacity={0.7}
+              />
+            )}
+
+            <path
+              d={chartModel.linePath}
+              fill="none"
+              stroke="#161A17"
+              strokeWidth={1.75}
+              strokeLinejoin="round"
+            />
+
+            {chartModel.xTicks.map((tick, idx) => (
+              <text
+                key={idx}
+                x={tick.x}
+                y={chartHeight - 5}
+                textAnchor={
+                  idx === 0
+                    ? 'start'
+                    : idx === chartModel.xTicks.length - 1
+                      ? 'end'
+                      : 'middle'
+                }
+                className="fill-[#5A635C] text-[10px] font-mono"
+              >
+                {formatDistance(tick.dist, unitSystem)}
+              </text>
+            ))}
+
+            {activePoint && (
+              <g>
+                <line
+                  x1={activePoint.x}
+                  y1={padTop}
+                  x2={activePoint.x}
+                  y2={padTop + plotHeight}
+                  stroke="#161A17"
+                  strokeWidth={1}
+                  strokeDasharray="2 2"
+                />
+                <circle
+                  cx={activePoint.x}
+                  cy={activePoint.y}
+                  r={4.5}
+                  fill={getGradeColor(activePoint.pt.gradePercent)}
+                  stroke="#FFFFFF"
+                  strokeWidth={2}
+                />
+              </g>
+            )}
+          </svg>
+        ) : (
+          <div className="h-full flex items-center justify-center text-xs text-topo-muted">
+            Elevation profile and grade bands will appear here once a route is loaded.
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
