@@ -257,7 +257,7 @@ export function RouteMapCanvas({
   return (
     <div className="w-full h-full relative">
       <GoogleMap
-        mapId="DEMO_MAP_ID"
+        mapId="d2e9318ec90df6f38a9796e6"
         defaultCenter={{ lat: 20, lng: 0 }}
         defaultZoom={2}
         gestureHandling="greedy"
