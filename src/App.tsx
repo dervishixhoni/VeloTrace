@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import type { User } from 'firebase/auth';
 import {
   Activity,
   ChevronUp,
@@ -21,6 +20,7 @@ import { useRouteAndElevation } from './hooks/useRouteAndElevation';
 import {
   deleteDriveRoutePair,
   DriveAuthExpiredError,
+  type DriveUser,
   getAccessToken,
   googleSignIn,
   initAuth,
@@ -122,7 +122,7 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Google Drive Auth & Routes state
-  const [driveUser, setDriveUser] = useState<User | null>(null);
+  const [driveUser, setDriveUser] = useState<DriveUser | null>(null);
   const [needsDriveAuth, setNeedsDriveAuth] = useState(true);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [driveRoutes, setDriveRoutes] = useState<SavedRoute[]>([]);

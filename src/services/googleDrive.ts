@@ -4,13 +4,13 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
-  type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { SavedRoute } from '../types/route';
 
 const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 const VELOTRACE_FOLDER_NAME = 'VeloTrace Routes';
+const DRIVE_CHANNEL = 'velotrace-drive';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -21,6 +21,15 @@ SCOPES.forEach((scope) => provider.addScope(scope));
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
 
+// 'server': the backend keeps a refresh token for this browser in an encrypted
+// cookie, so Drive stays connected across reloads. 'firebase': popup-only
+// fallback where the backend has no OAuth client configured (AI Studio).
+let authMode: 'server' | 'firebase' = 'firebase';
+
+export interface DriveUser {
+  email: string | null;
+}
+
 export class DriveAuthExpiredError extends Error {
   constructor(message = 'Your Google Drive session expired. Please sign in again.') {
     super(message);
@@ -28,29 +37,129 @@ export class DriveAuthExpiredError extends Error {
   }
 }
 
+type ServerTokenResult =
+  | { status: 'connected'; user: DriveUser; accessToken: string }
+  | { status: 'disconnected' }
+  | { status: 'unavailable' };
+
+async function requestServerToken(): Promise<ServerTokenResult> {
+  let res: Response;
+  try {
+    res = await fetch('/api/drive/token', { method: 'POST' });
+  } catch {
+    return { status: 'disconnected' };
+  }
+  if (res.status === 404 || res.status === 501) return { status: 'unavailable' };
+  if (!res.ok) return { status: 'disconnected' };
+  const data = (await res.json()) as { accessToken: string; email: string | null };
+  cachedAccessToken = data.accessToken;
+  return {
+    status: 'connected',
+    user: { email: data.email },
+    accessToken: data.accessToken,
+  };
+}
+
 export function initAuth(
-  onAuthSuccess?: (user: User, token: string) => void,
-  onAuthFailure?: (user: User | null) => void
+  onAuthSuccess?: (user: DriveUser, token: string) => void,
+  onAuthFailure?: (user: DriveUser | null) => void
 ) {
-  return onAuthStateChanged(auth, (user: User | null) => {
-    if (user) {
-      if (cachedAccessToken) {
-        onAuthSuccess?.(user, cachedAccessToken);
-      } else if (!isSigningIn) {
-        cachedAccessToken = null;
-        onAuthFailure?.(user);
-      }
+  let disposed = false;
+  let unsubscribeFirebase: (() => void) | undefined;
+
+  void requestServerToken().then((result) => {
+    if (disposed) return;
+    if (result.status === 'unavailable') {
+      unsubscribeFirebase = onAuthStateChanged(auth, (user) => {
+        if (user) {
+          if (cachedAccessToken) {
+            onAuthSuccess?.(user, cachedAccessToken);
+          } else if (!isSigningIn) {
+            cachedAccessToken = null;
+            onAuthFailure?.(user);
+          }
+        } else {
+          cachedAccessToken = null;
+          onAuthFailure?.(null);
+        }
+      });
+      return;
+    }
+    authMode = 'server';
+    if (result.status === 'connected') {
+      onAuthSuccess?.(result.user, result.accessToken);
     } else {
-      cachedAccessToken = null;
       onAuthFailure?.(null);
     }
+  });
+
+  // Picks up a sign-in that finished after googleSignIn() already gave up.
+  const channel = new BroadcastChannel(DRIVE_CHANNEL);
+  channel.onmessage = (event) => {
+    if (event.data !== 'connected' || isSigningIn || disposed) return;
+    void requestServerToken().then((result) => {
+      if (!disposed && result.status === 'connected') {
+        onAuthSuccess?.(result.user, result.accessToken);
+      }
+    });
+  };
+
+  return () => {
+    disposed = true;
+    channel.close();
+    unsubscribeFirebase?.();
+  };
+}
+
+function serverSignIn(): Promise<{ user: DriveUser; accessToken: string }> {
+  // Must run synchronously inside the click handler or the popup is blocked.
+  const popup = window.open(
+    '/api/drive/login',
+    'velotrace-drive-signin',
+    'popup,width=520,height=700'
+  );
+  if (!popup) {
+    return Promise.reject(
+      new Error('Allow pop-ups for this site to connect Google Drive.')
+    );
+  }
+
+  isSigningIn = true;
+  return new Promise((resolve, reject) => {
+    const channel = new BroadcastChannel(DRIVE_CHANNEL);
+    let settled = false;
+
+    const settle = async () => {
+      if (settled) return;
+      settled = true;
+      channel.close();
+      window.removeEventListener('focus', onFocus);
+      const result = await requestServerToken();
+      isSigningIn = false;
+      if (result.status === 'connected') {
+        resolve({ user: result.user, accessToken: result.accessToken });
+      } else {
+        reject(new Error('Google Drive sign-in was not completed.'));
+      }
+    };
+
+    // Google's pages sever the popup from this window, so popup.closed can't
+    // be trusted. Coming back to this window ends the attempt instead; the
+    // short delay lets the popup's success message arrive first.
+    const onFocus = () => {
+      window.setTimeout(() => void settle(), 600);
+    };
+
+    channel.onmessage = () => void settle();
+    window.addEventListener('focus', onFocus);
   });
 }
 
 export async function googleSignIn(): Promise<{
-  user: User;
+  user: DriveUser;
   accessToken: string;
 }> {
+  if (authMode === 'server') return serverSignIn();
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
@@ -71,6 +180,10 @@ export function getAccessToken(): string | null {
 
 export async function logout(): Promise<void> {
   cachedAccessToken = null;
+  if (authMode === 'server') {
+    await fetch('/api/drive/logout', { method: 'POST' }).catch(() => undefined);
+    return;
+  }
   await auth.signOut();
 }
 
@@ -96,13 +209,25 @@ async function driveFetch(
   token: string,
   init: RequestInit = {}
 ): Promise<Response> {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      ...(init.headers || {}),
-      Authorization: `Bearer ${token}`,
-    },
-  });
+  const send = (bearer: string) =>
+    fetch(url, {
+      ...init,
+      headers: {
+        ...(init.headers || {}),
+        Authorization: `Bearer ${bearer}`,
+      },
+    });
+
+  let res = await send(token);
+
+  // Access tokens last an hour; in server mode a fresh one is minted from the
+  // stored refresh token without involving the user.
+  if (res.status === 401 && authMode === 'server') {
+    const refreshed = await requestServerToken();
+    if (refreshed.status === 'connected') {
+      res = await send(refreshed.accessToken);
+    }
+  }
 
   if (res.status === 401) {
     cachedAccessToken = null;
