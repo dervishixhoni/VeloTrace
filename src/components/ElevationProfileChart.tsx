@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ClimbSegment,
   ElevationSmoothing,
@@ -39,10 +39,32 @@ export function ElevationProfileChart({
   onHoverPoint,
 }: ElevationProfileChartProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const [chartWidth] = useState(1000);
-  const chartHeight = 148;
-  const padLeft = 52;
-  const padRight = 16;
+  const chartBoxRef = useRef<HTMLDivElement | null>(null);
+  const [svgSize, setSvgSize] = useState({ width: 1000, height: 174 });
+
+  useEffect(() => {
+    const el = chartBoxRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const width = Math.max(320, Math.round(rect.width));
+      const height = Math.max(120, Math.round(rect.height));
+      setSvgSize((prev) =>
+        prev.width === width && prev.height === height
+          ? prev
+          : { width, height }
+      );
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const chartWidth = svgSize.width;
+  const chartHeight = svgSize.height;
+  const padLeft = 58;
+  const padRight = 20;
   const padTop = 14;
   const padBottom = 24;
 
@@ -140,7 +162,11 @@ export function ElevationProfileChart({
       return { ele, y };
     });
 
-    const xTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+    const xRatios =
+      chartWidth >= 1100
+        ? [0, 1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6, 1]
+        : [0, 0.25, 0.5, 0.75, 1];
+    const xTicks = xRatios.map((ratio) => {
       const dist = ratio * totalDist;
       const x = padLeft + ratio * plotWidth;
       return { dist, x };
@@ -319,36 +345,36 @@ export function ElevationProfileChart({
           </div>
         )}
 
-        {chartModel ? (
-          <svg
-            ref={svgRef}
-            viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-            preserveAspectRatio="none"
-            className="w-full h-full cursor-crosshair overflow-visible"
-            onPointerMove={handlePointerMove}
-            onPointerLeave={() => onHoverPoint(null)}
-          >
-            {chartModel.yTicks.map((tick, idx) => (
-              <g key={idx}>
-                <line
-                  x1={padLeft}
-                  y1={tick.y}
-                  x2={chartWidth - padRight}
-                  y2={tick.y}
-                  stroke="#E2E6DE"
-                  strokeDasharray="3 3"
-                  strokeWidth={1}
-                />
-                <text
-                  x={padLeft - 6}
-                  y={tick.y + 3}
-                  textAnchor="end"
-                  className="fill-[#5A635C] text-[10px] font-mono"
-                >
-                  {formatElevation(tick.ele, unitSystem)}
-                </text>
-              </g>
-            ))}
+        <div ref={chartBoxRef} className="w-full h-full">
+          {chartModel ? (
+            <svg
+              ref={svgRef}
+              viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+              className="w-full h-full cursor-crosshair overflow-visible block"
+              onPointerMove={handlePointerMove}
+              onPointerLeave={() => onHoverPoint(null)}
+            >
+              {chartModel.yTicks.map((tick, idx) => (
+                <g key={idx}>
+                  <line
+                    x1={padLeft}
+                    y1={tick.y}
+                    x2={chartWidth - padRight}
+                    y2={tick.y}
+                    stroke="#E2E6DE"
+                    strokeDasharray="3 3"
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={padLeft - 8}
+                    y={tick.y + 4}
+                    textAnchor="end"
+                    className="fill-[#5A635C] text-[11px] font-mono"
+                  >
+                    {formatElevation(tick.ele, unitSystem)}
+                  </text>
+                </g>
+              ))}
 
             {selectedClimb &&
               chartModel.coords[selectedClimb.startIndex] &&
@@ -396,51 +422,52 @@ export function ElevationProfileChart({
               strokeLinejoin="round"
             />
 
-            {chartModel.xTicks.map((tick, idx) => (
-              <text
-                key={idx}
-                x={tick.x}
-                y={chartHeight - 5}
-                textAnchor={
-                  idx === 0
-                    ? 'start'
-                    : idx === chartModel.xTicks.length - 1
-                      ? 'end'
-                      : 'middle'
-                }
-                className="fill-[#5A635C] text-[10px] font-mono"
-              >
-                {formatDistance(tick.dist, unitSystem)}
-              </text>
-            ))}
+              {chartModel.xTicks.map((tick, idx) => (
+                <text
+                  key={idx}
+                  x={tick.x}
+                  y={chartHeight - 5}
+                  textAnchor={
+                    idx === 0
+                      ? 'start'
+                      : idx === chartModel.xTicks.length - 1
+                        ? 'end'
+                        : 'middle'
+                  }
+                  className="fill-[#5A635C] text-[11px] font-mono"
+                >
+                  {formatDistance(tick.dist, unitSystem)}
+                </text>
+              ))}
 
-            {activePoint && (
-              <g>
-                <line
-                  x1={activePoint.x}
-                  y1={padTop}
-                  x2={activePoint.x}
-                  y2={padTop + plotHeight}
-                  stroke="#161A17"
-                  strokeWidth={1}
-                  strokeDasharray="2 2"
-                />
-                <circle
-                  cx={activePoint.x}
-                  cy={activePoint.y}
-                  r={4.5}
-                  fill={getGradeColor(activePoint.pt.gradePercent)}
-                  stroke="#FFFFFF"
-                  strokeWidth={2}
-                />
-              </g>
-            )}
-          </svg>
-        ) : (
-          <div className="h-full flex items-center justify-center text-xs text-topo-muted">
-            Elevation profile and grade bands will appear here once a route is loaded.
-          </div>
-        )}
+              {activePoint && (
+                <g>
+                  <line
+                    x1={activePoint.x}
+                    y1={padTop}
+                    x2={activePoint.x}
+                    y2={padTop + plotHeight}
+                    stroke="#161A17"
+                    strokeWidth={1}
+                    strokeDasharray="2 2"
+                  />
+                  <circle
+                    cx={activePoint.x}
+                    cy={activePoint.y}
+                    r={4.5}
+                    fill={getGradeColor(activePoint.pt.gradePercent)}
+                    stroke="#FFFFFF"
+                    strokeWidth={2}
+                  />
+                </g>
+              )}
+            </svg>
+          ) : (
+            <div className="h-full flex items-center justify-center text-xs text-topo-muted">
+              Elevation profile and grade bands will appear here once a route is loaded.
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );
