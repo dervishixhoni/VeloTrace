@@ -122,6 +122,70 @@ function parseAiAnalysisContent(
     analyzedAt: new Date().toISOString(),
   };
 }
+interface ClimbInput {
+  startMeters: number;
+  lengthMeters: number;
+  gainMeters: number;
+  avgGradePercent: number;
+  maxGradePercent: number;
+}
+
+interface SurfaceInput {
+  pavedMeters: number;
+  unpavedMeters: number;
+  trailMeters: number;
+  stepsMeters: number;
+  unmatchedMeters: number;
+}
+
+function readMeasures<K extends string>(
+  raw: unknown,
+  keys: readonly K[]
+): Record<K, number> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const out = {} as Record<K, number>;
+  for (const key of keys) {
+    const value = obj[key];
+    if (
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      value < 0 ||
+      value > 2000000
+    ) {
+      return null;
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+function parseClimbs(raw: unknown): ClimbInput[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, 8)
+    .map((item) =>
+      readMeasures(item, [
+        'startMeters',
+        'lengthMeters',
+        'gainMeters',
+        'avgGradePercent',
+        'maxGradePercent',
+      ] as const)
+    )
+    .filter((climb): climb is ClimbInput => climb !== null);
+}
+
+function parseSurface(raw: unknown): SurfaceInput | null {
+  return readMeasures(raw, [
+    'pavedMeters',
+    'unpavedMeters',
+    'trailMeters',
+    'stepsMeters',
+    'unmatchedMeters',
+  ] as const);
+}
+
 export const aiRouter = express.Router();
 
 aiRouter.get('/api/ai/status', (_req, res) => {
@@ -188,13 +252,45 @@ aiRouter.post('/api/ai/analyze-route', async (req, res) => {
         .slice(0, 20)
     : [];
 
-  const distText =
+  const climbs = parseClimbs(body.climbs);
+  const surface = parseSurface(body.surface);
+  const directMeters =
+    typeof body.directMeters === 'number' &&
+    Number.isFinite(body.directMeters) &&
+    body.directMeters >= 0
+      ? body.directMeters
+      : null;
+
+  const toUnitDist = (m: number) =>
     unitSystem === 'imperial'
-      ? `${(distanceMeters / 1609.344).toFixed(1)} mi`
-      : `${(distanceMeters / 1000).toFixed(1)} km`;
+      ? `${(m / 1609.344).toFixed(1)} mi`
+      : `${(m / 1000).toFixed(1)} km`;
+  const distText = toUnitDist(distanceMeters);
   const eleUnit = unitSystem === 'imperial' ? 'ft' : 'm';
   const toUnitEle = (m: number) =>
     unitSystem === 'imperial' ? Math.round(m * 3.28084) : Math.round(m);
+
+  const surfaceParts = surface
+    ? (
+        [
+          ['paved', surface.pavedMeters],
+          ['gravel/dirt roads and tracks', surface.unpavedMeters],
+          ['trails and footpaths', surface.trailMeters],
+          ['steps', surface.stepsMeters],
+          ['unknown', surface.unmatchedMeters],
+        ] as const
+      )
+        .filter(([, meters]) => meters > 0)
+        .map(
+          ([label, meters]) =>
+            `${label} ${label === 'steps' ? `${toUnitEle(meters)} ${eleUnit}` : toUnitDist(meters)}`
+        )
+    : [];
+  const offRoadMeters =
+    surface || directMeters !== null
+      ? (surface ? surface.unpavedMeters + surface.trailMeters : 0) +
+        (directMeters ?? 0)
+      : null;
 
   const routeMetricsPrompt = [
     `Route name: ${routeName}`,
@@ -207,6 +303,23 @@ aiRouter.post('/api/ai/analyze-route', async (req, res) => {
     `Waypoints: ${waypointCount} total, ${directSegmentCount} direct straight-line off-road segment(s)`,
     waypointLabels.length > 0
       ? `Stop names: ${waypointLabels.join(' -> ')}`
+      : null,
+    climbs.length > 0
+      ? `Main climbs: ${climbs
+          .map(
+            (c) =>
+              `${toUnitDist(c.lengthMeters)} at ${c.avgGradePercent.toFixed(1)}% avg (max ${c.maxGradePercent.toFixed(1)}%), +${toUnitEle(c.gainMeters)} ${eleUnit}, starting at ${toUnitDist(c.startMeters)}`
+          )
+          .join('; ')}`
+      : null,
+    surfaceParts.length > 0
+      ? `Surface of the routed sections (OpenStreetMap estimate): ${surfaceParts.join(', ')}`
+      : null,
+    directMeters !== null
+      ? `Direct straight-line off-road segments: ${toUnitDist(directMeters)}`
+      : null,
+    offRoadMeters !== null
+      ? `Off-road total: ${toUnitDist(offRoadMeters)} (${Math.round((offRoadMeters / distanceMeters) * 100)}% of the route)`
       : null,
   ]
     .filter(Boolean)
@@ -240,7 +353,7 @@ aiRouter.post('/api/ai/analyze-route', async (req, res) => {
           {
             role: 'system',
             content:
-              'You are an experienced cycling route analyst. Given route telemetry, respond ONLY with valid JSON (no markdown fences if possible) matching this schema: {"difficulty":"Easy"|"Moderate"|"Challenging"|"Very Hard","summary":"2-3 concise sentences describing overall ride character, distance, and climbing load","terrainNotes":"1-2 sentences on gradient steepness, elevation spread, and any direct off-road trail segments","pacingTips":["2 to 4 short actionable riding tips"]}. Be factual, practical, and grounded strictly in the provided numbers. Check whether direct off-road segments make up a significant part of the route, judging by how many of the segments between waypoints are direct; do not analyze them any further. If they are significant, make one of the pacingTips a reminder to check the weather and rainfall in the days before the ride, because recent rain can leave those sections muddy.',
+              'You are an experienced cycling route analyst. Given route telemetry, respond ONLY with valid JSON (no markdown fences if possible) matching this schema: {"difficulty":"Easy"|"Moderate"|"Challenging"|"Very Hard","summary":"2-3 concise sentences describing overall ride character, distance, and climbing load","terrainNotes":"1-2 sentences on gradient steepness, the main climbs, elevation spread, and the surface mix","pacingTips":["2 to 4 short actionable riding tips"]}. Be factual, practical, and grounded strictly in the provided data; do not invent details that are not in it, such as services, water stops or landmarks. Gravel/dirt roads, tracks, trails, footpaths and direct segments all count as off-road; with the Walk / Path profile, Google may also route along trails and footpaths. Check whether off-road riding is a significant part of the route (roughly 10% of the distance or 2 km or more), using the off-road total when it is given and otherwise the number of direct segments; do not analyze it any further. If it is significant, make one of the pacingTips a reminder to check the weather and rainfall in the days before the ride, because recent rain can leave those sections muddy. Only if the surface data lists steps, mention that the bike will need to be carried there.',
           },
           {
             role: 'user',

@@ -125,6 +125,13 @@
           When you import a Google Maps link, the server fetches that link from
           Google to resolve shortened URLs.
         </li>
+        <li>
+          When you save a route or ask for an AI analysis, the server sends
+          points along the route (not your identity) to the public Valhalla
+          service run by FOSSGIS on openstreetmap.de. It matches them to
+          OpenStreetMap roads to estimate how much of the route is paved, gravel
+          or dirt, trails or steps.
+        </li>
       </ul>
 
       <h2>AI route analysis</h2>
@@ -132,7 +139,7 @@
         When you ask for an AI analysis of a saved route, the server sends the
         route name, the stop names (for stops imported from a Google Maps link
         these can be coordinates) and summary figures such as distance,
-        elevation and gradient to
+        elevation, gradient, the main climbs and the surface estimate to
         <a href="https://openrouter.ai/privacy">OpenRouter</a>, which passes
         them to the AI model provider. Your email address and Google account
         details are not sent. Free models may be served by providers that keep

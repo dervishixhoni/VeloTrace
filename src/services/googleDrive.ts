@@ -390,6 +390,51 @@ function normalizeAiAnalysis(
   };
 }
 
+function readMeasures<K extends string>(
+  raw: unknown,
+  keys: readonly K[]
+): Record<K, number> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const out = {} as Record<K, number>;
+  for (const key of keys) {
+    const value = obj[key];
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      return null;
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+function normalizeRouteProfile(raw: unknown): SavedRoute['profile'] {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const climbs = (Array.isArray(obj.climbs) ? obj.climbs : [])
+    .map((climb) =>
+      readMeasures(climb, [
+        'startMeters',
+        'lengthMeters',
+        'gainMeters',
+        'avgGradePercent',
+        'maxGradePercent',
+      ] as const)
+    )
+    .filter((climb) => climb !== null);
+  const surface = readMeasures(obj.surface, [
+    'pavedMeters',
+    'unpavedMeters',
+    'trailMeters',
+    'stepsMeters',
+    'unmatchedMeters',
+  ] as const);
+  const directMeters =
+    typeof obj.directMeters === 'number' && Number.isFinite(obj.directMeters)
+      ? Math.max(0, obj.directMeters)
+      : 0;
+  return { climbs, directMeters, ...(surface ? { surface } : {}) };
+}
+
 function normalizeLoadedRoute(
   parsed: Partial<SavedRoute>,
   jsonFile: DriveFileMeta,
@@ -433,6 +478,7 @@ function normalizeLoadedRoute(
         ? parsed.completionNotes
         : undefined,
     aiAnalysis: normalizeAiAnalysis(parsed.aiAnalysis),
+    profile: normalizeRouteProfile(parsed.profile),
   };
 }
 

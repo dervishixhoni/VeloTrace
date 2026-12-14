@@ -74,6 +74,28 @@ export interface RouteAiAnalysis {
   analyzedAt: string;
 }
 
+export interface RouteClimbSummary {
+  startMeters: number;
+  lengthMeters: number;
+  gainMeters: number;
+  avgGradePercent: number;
+  maxGradePercent: number;
+}
+
+export interface RouteSurfaceBreakdown {
+  pavedMeters: number;
+  unpavedMeters: number;
+  trailMeters: number;
+  stepsMeters: number;
+  unmatchedMeters: number;
+}
+
+export interface RouteProfile {
+  climbs: RouteClimbSummary[];
+  directMeters: number;
+  surface?: RouteSurfaceBreakdown;
+}
+
 export interface SavedRoute {
   id: string;
   name: string;
@@ -88,6 +110,7 @@ export interface SavedRoute {
   completedAt?: string;
   completionNotes?: string;
   aiAnalysis?: RouteAiAnalysis;
+  profile?: RouteProfile;
 }
 
 export interface ParsedMapsUrlResult {

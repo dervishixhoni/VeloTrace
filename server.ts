@@ -7,6 +7,7 @@ import { aiRouter } from './server/aiAnalysis.ts';
 import { driveRouter } from './server/driveAuth.ts';
 import { elevationRouter } from './server/elevation.ts';
 import { mapsLinksRouter } from './server/mapsLinks.ts';
+import { surfaceRouter } from './server/surface.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +22,7 @@ async function createServer() {
   app.use(elevationRouter);
   app.use(mapsLinksRouter);
   app.use(driveRouter);
+  app.use(surfaceRouter);
   app.use(aiRouter);
 
   if (process.env.NODE_ENV === 'production') {

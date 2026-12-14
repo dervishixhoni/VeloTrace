@@ -41,6 +41,7 @@ import type {
 } from './types/route';
 import { formatDistance, formatElevation } from './utils/geo';
 import { buildGpx11String } from './utils/gpx';
+import { buildRouteProfile } from './utils/routeProfile';
 import {
   decodeShareRouteToken,
   encodeShareRouteToken,
@@ -611,6 +612,15 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
       waypoints,
       config,
       summary: data.summary,
+      ...(aiEnabled
+        ? {
+            profile: await buildRouteProfile(
+              data.trackPoints,
+              data.climbs,
+              config.travelMode
+            ),
+          }
+        : {}),
     };
 
     const gpxXml = buildGpx11String({
@@ -648,6 +658,7 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
     routeName,
     config,
     driveRoutes,
+    aiEnabled,
     handleGoogleSignIn,
     performSaveToDrive,
   ]);
@@ -939,6 +950,29 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
           .slice(1)
           .filter((wp) => wp.segmentMode === 'direct').length;
 
+        const isOnMap =
+          !!data &&
+          !isLoading &&
+          !importedGpx &&
+          route.config.travelMode === config.travelMode &&
+          route.config.loopToStart === config.loopToStart &&
+          route.waypoints.length === waypoints.length &&
+          route.waypoints.every(
+            (wp, idx) =>
+              wp.lat === waypoints[idx].lat &&
+              wp.lng === waypoints[idx].lng &&
+              (wp.segmentMode ?? 'routed') ===
+                (waypoints[idx].segmentMode ?? 'routed')
+          );
+        const profile =
+          !route.profile?.surface && data && isOnMap
+            ? await buildRouteProfile(
+                data.trackPoints,
+                data.climbs,
+                route.config.travelMode
+              )
+            : route.profile;
+
         const resp = await fetch('/api/ai/analyze-route', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -957,6 +991,9 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
             waypointCount: route.waypoints.length,
             directSegmentCount,
             waypointLabels: route.waypoints.map((wp) => wp.label),
+            climbs: profile?.climbs,
+            surface: profile?.surface,
+            directMeters: profile?.directMeters,
           }),
         });
 
@@ -973,6 +1010,7 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
           {
             ...route,
             aiAnalysis: payload.analysis,
+            ...(profile ? { profile } : {}),
           },
           `Saved AI analysis for "${route.name}".`
         );
@@ -984,7 +1022,15 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
         setAnalyzingRouteId(null);
       }
     },
-    [aiEnabled, config.unitSystem, persistDriveJsonUpdate]
+    [
+      aiEnabled,
+      config,
+      data,
+      importedGpx,
+      isLoading,
+      persistDriveJsonUpdate,
+      waypoints,
+    ]
   );
 
   const trackPoints = data?.trackPoints ?? [];
