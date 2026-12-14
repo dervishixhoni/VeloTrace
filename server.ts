@@ -38,6 +38,14 @@ async function createServer() {
       '</head>',
       `<script>window.__MAPS_API_KEY__=${JSON.stringify(mapsKey).replace(/</g, '\\u003c')};</script></head>`
     );
+    // Vite fingerprints the file names in assets/, so each build gets new URLs.
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        immutable: true,
+        maxAge: '30d',
+      })
+    );
     app.use(express.static(distDir, { index: false }));
     app.get('*', (_req, res) => {
       res.type('html').send(indexHtml);
