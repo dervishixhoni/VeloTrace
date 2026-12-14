@@ -18,6 +18,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useMapsLibrary } from '@vis.gl/react-google-maps';
@@ -1375,18 +1376,18 @@ export function RouteWorkbench({
                                             className={difficultyToneClass(
                                               route.aiAnalysis.difficulty
                                             )}
+                                            title="AI difficulty rating"
                                           >
                                             {' '}
-                                            · {route.aiAnalysis.difficulty}
+                                            ·{' '}
+                                            <Sparkles
+                                              aria-hidden="true"
+                                              className="inline-block w-3 h-3 align-[-0.125em]"
+                                            />{' '}
+                                            {route.aiAnalysis.difficulty}
                                           </span>
                                         )}
                                       </p>
-                                      {route.completionNotes?.trim() &&
-                                        !isExpanded && (
-                                          <p className="mt-1 text-[11px] text-topo-muted truncate">
-                                            {route.completionNotes.trim()}
-                                          </p>
-                                        )}
                                     </button>
 
                                     <div className="flex items-center gap-0.5 shrink-0">
@@ -1590,7 +1591,12 @@ export function RouteWorkbench({
                                                         route.aiAnalysis
                                                           .difficulty
                                                       )}`}
+                                                      title="AI difficulty rating"
                                                     >
+                                                      <Sparkles
+                                                        aria-hidden="true"
+                                                        className="inline-block w-3 h-3 mr-1 align-[-0.125em]"
+                                                      />
                                                       {
                                                         route.aiAnalysis
                                                           .difficulty
@@ -1601,9 +1607,6 @@ export function RouteWorkbench({
                                                       route.aiAnalysis
                                                         .analyzedAt
                                                     )}
-                                                    {route.aiAnalysis.model
-                                                      ? ` · ${route.aiAnalysis.model}`
-                                                      : ''}
                                                   </p>
                                                   <p className="text-topo-ink">
                                                     {route.aiAnalysis.summary}
