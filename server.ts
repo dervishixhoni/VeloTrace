@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import compression from 'compression';
 import express from 'express';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -17,6 +18,7 @@ async function createServer() {
   // Cloud Run terminates TLS; trust X-Forwarded-Proto so req.secure and
   // req.protocol reflect the public https URL.
   app.set('trust proxy', true);
+  app.use(compression());
   app.use(express.json({ limit: '128kb' }));
 
   app.use(elevationRouter);
