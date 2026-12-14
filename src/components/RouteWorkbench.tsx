@@ -466,7 +466,7 @@ export function RouteWorkbench({
 
   return (
     <aside className="order-2 lg:order-1 w-full lg:w-[390px] shrink-0 bg-topo-surface border-t lg:border-t-0 lg:border-r border-topo-border flex flex-col lg:min-h-0">
-      <div className="lg:flex-1 lg:overflow-y-auto topo-scroll p-4 space-y-5">
+      <div className="lg:flex-1 lg:overflow-y-auto topo-scroll [scrollbar-gutter:stable] p-4 space-y-5">
         {/* Mobile-only section heading */}
         <div className="lg:hidden pb-2.5 border-b border-topo-border flex items-center justify-between gap-2">
           <h2 className="font-display text-base font-bold text-topo-ink">
@@ -1351,43 +1351,43 @@ export function RouteWorkbench({
                                           {route.name}
                                         </span>
                                       </p>
-                                      <p className="mt-1 text-[11px] font-mono tabular-nums text-topo-muted">
-                                        {formatDistance(
-                                          route.summary.distanceMeters,
-                                          config.unitSystem
-                                        )}{' '}
-                                        · +
-                                        {formatElevation(
-                                          route.summary.elevationGainMeters,
-                                          config.unitSystem
-                                        )}{' '}
-                                        · {route.waypoints.length} stops
-                                        {route.completed && (
-                                          <span className="text-emerald-600 dark:text-emerald-400">
-                                            {' '}
-                                            · Completed
-                                            {route.completedAt
-                                              ? ` ${formatShortDate(route.completedAt)}`
-                                              : ''}
-                                          </span>
-                                        )}
+                                      <div className="mt-1 flex flex-col gap-0.5 text-[11px] font-mono tabular-nums text-topo-muted">
+                                        <p>
+                                          {formatDistance(
+                                            route.summary.distanceMeters,
+                                            config.unitSystem
+                                          )}{' '}
+                                          · +
+                                          {formatElevation(
+                                            route.summary.elevationGainMeters,
+                                            config.unitSystem
+                                          )}{' '}
+                                          · {route.waypoints.length} stops
+                                          {route.completed && (
+                                            <span className="text-emerald-600 dark:text-emerald-400">
+                                              {' '}
+                                              · Completed
+                                              {route.completedAt
+                                                ? ` ${formatShortDate(route.completedAt)}`
+                                                : ''}
+                                            </span>
+                                          )}
+                                        </p>
                                         {aiEnabled && route.aiAnalysis && (
-                                          <span
-                                            className={difficultyToneClass(
+                                          <p
+                                            className={`flex items-center gap-1 ${difficultyToneClass(
                                               route.aiAnalysis.difficulty
-                                            )}
+                                            )}`}
                                             title="AI difficulty rating"
                                           >
-                                            {' '}
-                                            ·{' '}
                                             <Sparkles
                                               aria-hidden="true"
-                                              className="inline-block w-3 h-3 align-[-0.125em]"
-                                            />{' '}
+                                              className="w-3 h-3 shrink-0"
+                                            />
                                             {route.aiAnalysis.difficulty}
-                                          </span>
+                                          </p>
                                         )}
-                                      </p>
+                                      </div>
                                     </button>
 
                                     <div className="flex items-center gap-0.5 shrink-0">
