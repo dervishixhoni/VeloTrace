@@ -1068,6 +1068,9 @@ async function createServer() {
     const endpoint = cfg.baseUrl.endsWith('/chat/completions')
       ? cfg.baseUrl
       : `${cfg.baseUrl}/chat/completions`;
+    // Models that think first spend max_tokens on thinking and return no
+    // answer, so ask OpenRouter to skip thinking where the model allows it.
+    const isOpenRouter = new URL(cfg.baseUrl).hostname === 'openrouter.ai';
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 25000);
@@ -1085,6 +1088,7 @@ async function createServer() {
           model: cfg.model,
           temperature: 0.3,
           max_tokens: 600,
+          ...(isOpenRouter ? { reasoning: { enabled: false } } : {}),
           messages: [
             {
               role: 'system',
