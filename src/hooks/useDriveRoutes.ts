@@ -200,6 +200,20 @@ export function useDriveRoutes({
       if (!token) return;
     }
 
+    let profile: SavedRoute['profile'];
+    if (aiEnabled) {
+      setIsSavingToDrive(true);
+      try {
+        profile = await buildRouteProfile(
+          data.trackPoints,
+          data.climbs,
+          config.travelMode
+        );
+      } finally {
+        setIsSavingToDrive(false);
+      }
+    }
+
     const finalName = buildSavedRouteName(
       routeName,
       data.summary.distanceMeters,
@@ -212,15 +226,7 @@ export function useDriveRoutes({
       waypoints,
       config,
       summary: data.summary,
-      ...(aiEnabled
-        ? {
-            profile: await buildRouteProfile(
-              data.trackPoints,
-              data.climbs,
-              config.travelMode
-            ),
-          }
-        : {}),
+      ...(profile ? { profile } : {}),
     };
 
     const gpxXml = buildGpx11String({
