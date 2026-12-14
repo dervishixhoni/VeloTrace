@@ -187,7 +187,6 @@ export function RouteWorkbench({
         {activeTab === 'saved' && (
           <SavedRoutesTab
             {...savedRoutesPanel}
-            routeName={routeName}
             waypointCount={waypoints.length}
             unitSystem={config.unitSystem}
             currentSummary={currentSummary}

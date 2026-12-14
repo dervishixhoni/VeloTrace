@@ -7,7 +7,6 @@ import { SavedRouteCard } from './SavedRouteCard';
 import type { SavedFilter } from './useSavedRoutesPanel';
 
 interface SavedRoutesTabProps {
-  routeName: string;
   waypointCount: number;
   unitSystem: UnitSystem;
   currentSummary: RouteSummary | null;
@@ -51,7 +50,6 @@ interface SavedRoutesTabProps {
 }
 
 export function SavedRoutesTab({
-  routeName,
   waypointCount,
   unitSystem,
   currentSummary,
@@ -168,7 +166,7 @@ export function SavedRoutesTab({
               <Bookmark className="w-3.5 h-3.5" />
               {isSavingToDrive
                 ? 'Saving to Google Drive...'
-                : `Save "${routeName.trim() || 'Route'}" to Drive`}
+                : 'Save Route to Drive'}
             </button>
           )}
 
