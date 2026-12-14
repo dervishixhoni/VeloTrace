@@ -17,5 +17,6 @@ COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --production && rm -rf /root/.bun /usr/local/bin/bun
 COPY --from=build /app/dist ./dist
 COPY server.ts ./
+COPY server ./server
 USER node
 CMD ["node", "server.ts"]
