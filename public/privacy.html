@@ -67,7 +67,7 @@
   <body>
     <main>
       <h1>VeloTrace Privacy Policy</h1>
-      <p class="updated">Last updated: 11 December 2026</p>
+      <p class="updated">Last updated: 14 December 2026</p>
 
       <p>
         VeloTrace is a private route builder that turns waypoints and Google
@@ -91,8 +91,9 @@
           <code>drive.file</code> permission. It can see, create, change and
           delete only the files it creates itself, which it keeps in a
           “VeloTrace Routes” folder (a <code>.gpx</code> track and a
-          <code>.json</code> route file per saved route). It cannot see any
-          other files in your Drive.
+          <code>.json</code> route file per saved route). The route file also
+          holds any completion date, ride notes and AI analysis you save. It
+          cannot see any other files in your Drive.
         </li>
         <li>
           To keep Drive connected, the server stores a Google refresh token and
@@ -125,6 +126,19 @@
           Google to resolve shortened URLs.
         </li>
       </ul>
+
+      <h2>AI route analysis</h2>
+      <p>
+        When you ask for an AI analysis of a saved route, the server sends the
+        route name, the stop names (for stops imported from a Google Maps link
+        these can be coordinates) and summary figures such as distance,
+        elevation and gradient to
+        <a href="https://openrouter.ai/privacy">OpenRouter</a>, which passes
+        them to the AI model provider. Your email address and Google account
+        details are not sent. Free models may be served by providers that keep
+        prompts or use them to improve their models. The result is saved in that
+        route's file in your Drive.
+      </p>
 
       <h2>Data kept in your browser</h2>
       <p>
