@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { SavedRoute, UnitSystem } from '../../types/route';
 import { formatDistance, formatElevation } from '../../utils/geo';
+import { localDateString } from '../../utils/workspace';
 
 const formatShortDate = (iso?: string) => {
   if (!iso) return '';
@@ -78,8 +79,7 @@ export function SavedRouteCard({
   onRequestDeleteDriveRoute,
 }: SavedRouteCardProps) {
   const savedNotes = route.completionNotes ?? '';
-  const savedDate =
-    route.completedAt?.slice(0, 10) || new Date().toISOString().slice(0, 10);
+  const savedDate = route.completedAt?.slice(0, 10) || localDateString();
   const notesDirty =
     isExpanded &&
     (notesDraft !== savedNotes ||

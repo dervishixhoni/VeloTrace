@@ -67,8 +67,10 @@ export function useRouteEditor(showToast: (msg: string) => void) {
         };
         return [...prev, nextWp];
       });
+      const isFirstPin = waypointsLenRef.current === 0;
+      waypointsLenRef.current += 1;
       showToast(
-        waypointsLenRef.current === 0
+        isFirstPin
           ? 'Dropped start pin.'
           : 'Dropped Direct Trail straight-line stop.'
       );

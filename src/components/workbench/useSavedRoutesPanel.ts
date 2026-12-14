@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { SavedRoute } from '../../types/route';
+import { localDateString } from '../../utils/workspace';
 
 export type SavedFilter = 'all' | 'planned' | 'completed';
 
@@ -24,9 +25,7 @@ export function useSavedRoutesPanel({
     }
     setExpandedRouteKey(key);
     setNotesDraft(route.completionNotes ?? '');
-    setCompletedAtDraft(
-      route.completedAt?.slice(0, 10) || new Date().toISOString().slice(0, 10)
-    );
+    setCompletedAtDraft(route.completedAt?.slice(0, 10) || localDateString());
   };
 
   const analyzeRoute = (route: SavedRoute) => {

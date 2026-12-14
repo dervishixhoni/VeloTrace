@@ -19,6 +19,8 @@ import {
   buildSavedRouteName,
   LEGACY_SAVED_ROUTES_KEY,
   loadLegacyLocalRoutes,
+  localDateString,
+  localTimeStamp,
   makeId,
 } from '../utils/workspace';
 import type { RouteComputationResult } from './useRouteAndElevation';
@@ -297,7 +299,7 @@ export function useDriveRoutes({
       setIsExecutingDriveModal(true);
       try {
         if (asNewCopy) {
-          const stamp = new Date().toISOString().slice(11, 16).replace(':', '');
+          const stamp = localTimeStamp();
           const copyName = `${pendingDriveModal.routePayload.name} (${stamp})`;
           const copyPayload: SavedRoute = {
             ...pendingDriveModal.routePayload,
@@ -424,8 +426,7 @@ export function useDriveRoutes({
     async (route: SavedRoute) => {
       const nextCompleted = !route.completed;
       const nextDate = nextCompleted
-        ? route.completedAt?.slice(0, 10) ||
-          new Date().toISOString().slice(0, 10)
+        ? route.completedAt?.slice(0, 10) || localDateString()
         : route.completedAt;
       await persistDriveJsonUpdate(
         {
