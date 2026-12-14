@@ -354,6 +354,42 @@ async function uploadOrUpdateDriveFile(params: {
   return (await res.json()) as DriveFileMeta;
 }
 
+function normalizeAiAnalysis(
+  raw: unknown
+): SavedRoute['aiAnalysis'] | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const difficulty =
+    obj.difficulty === 'Easy' ||
+    obj.difficulty === 'Moderate' ||
+    obj.difficulty === 'Challenging' ||
+    obj.difficulty === 'Very Hard'
+      ? obj.difficulty
+      : null;
+  if (
+    !difficulty ||
+    typeof obj.summary !== 'string' ||
+    typeof obj.terrainNotes !== 'string' ||
+    !Array.isArray(obj.pacingTips)
+  ) {
+    return undefined;
+  }
+  const pacingTips = obj.pacingTips
+    .filter((tip): tip is string => typeof tip === 'string' && tip.trim().length > 0)
+    .slice(0, 6);
+  return {
+    difficulty,
+    summary: obj.summary,
+    terrainNotes: obj.terrainNotes,
+    pacingTips,
+    model: typeof obj.model === 'string' ? obj.model : '',
+    analyzedAt:
+      typeof obj.analyzedAt === 'string'
+        ? obj.analyzedAt
+        : new Date().toISOString(),
+  };
+}
+
 function normalizeLoadedRoute(
   parsed: Partial<SavedRoute>,
   jsonFile: DriveFileMeta,
@@ -389,6 +425,14 @@ function normalizeLoadedRoute(
     summary: parsed.summary,
     driveFileId: jsonFile.id,
     driveGpxFileId: gpxFile?.id ?? parsed.driveGpxFileId,
+    completed: Boolean(parsed.completed),
+    completedAt:
+      typeof parsed.completedAt === 'string' ? parsed.completedAt : undefined,
+    completionNotes:
+      typeof parsed.completionNotes === 'string'
+        ? parsed.completionNotes
+        : undefined,
+    aiAnalysis: normalizeAiAnalysis(parsed.aiAnalysis),
   };
 }
 
@@ -492,6 +536,42 @@ export async function saveRoutePairToDrive(params: {
     ...payloadToSave,
     driveFileId: jsonMeta.id,
     driveGpxFileId: gpxMeta.id,
+    updatedAt: jsonMeta.modifiedTime || payloadToSave.updatedAt,
+  };
+}
+
+export async function updateDriveRouteJson(params: {
+  token: string;
+  route: SavedRoute;
+}): Promise<SavedRoute> {
+  const { token, route } = params;
+  if (!route.driveFileId) {
+    throw new Error('This route is missing its Google Drive metadata file.');
+  }
+
+  const baseName = sanitizeRouteBaseName(route.name);
+  const payloadToSave: SavedRoute = {
+    ...route,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const jsonMeta = await uploadOrUpdateDriveFile({
+    token,
+    fileId: route.driveFileId,
+    folderId: '',
+    fileName: `${baseName}.json`,
+    mimeType: 'application/json',
+    content: JSON.stringify(payloadToSave, null, 2),
+    appProperties: {
+      velotraceKind: 'route-json',
+      routeId: route.id,
+      ...(route.driveGpxFileId ? { gpxFileId: route.driveGpxFileId } : {}),
+    },
+  });
+
+  return {
+    ...payloadToSave,
+    driveFileId: jsonMeta.id,
     updatedAt: jsonMeta.modifiedTime || payloadToSave.updatedAt,
   };
 }

@@ -63,6 +63,17 @@ export interface RouteSummary {
   rawMaxGradePercent: number;
 }
 
+export type AiDifficulty = 'Easy' | 'Moderate' | 'Challenging' | 'Very Hard';
+
+export interface RouteAiAnalysis {
+  difficulty: AiDifficulty;
+  summary: string;
+  terrainNotes: string;
+  pacingTips: string[];
+  model: string;
+  analyzedAt: string;
+}
+
 export interface SavedRoute {
   id: string;
   name: string;
@@ -73,6 +84,10 @@ export interface SavedRoute {
   summary: RouteSummary;
   driveFileId?: string;
   driveGpxFileId?: string;
+  completed?: boolean;
+  completedAt?: string;
+  completionNotes?: string;
+  aiAnalysis?: RouteAiAnalysis;
 }
 
 export interface ParsedMapsUrlResult {

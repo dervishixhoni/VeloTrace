@@ -8,6 +8,7 @@ import {
   LocateFixed,
   Maximize2,
   Menu,
+  Share2,
   X,
 } from 'lucide-react';
 import { ElevationProfileChart } from './components/ElevationProfileChart';
@@ -26,10 +27,12 @@ import {
   logout,
   sanitizeRouteBaseName,
   saveRoutePairToDrive,
+  updateDriveRouteJson,
 } from './services/googleDrive';
 import type {
   LatLngPoint,
   ParsedGpxImport,
+  RouteAiAnalysis,
   RouteConfig,
   SavedRoute,
   SupportedTravelMode,
@@ -38,6 +41,10 @@ import type {
 } from './types/route';
 import { formatDistance, formatElevation } from './utils/geo';
 import { buildGpx11String } from './utils/gpx';
+import {
+  decodeShareRouteToken,
+  encodeShareRouteToken,
+} from './utils/shareLink';
 
 declare global {
   interface Window {
@@ -157,6 +164,12 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
   const [localLegacyRoutes, setLocalLegacyRoutes] = useState<SavedRoute[]>(
     loadLegacyLocalRoutes
   );
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [analyzingRouteId, setAnalyzingRouteId] = useState<string | null>(null);
+  const [updatingDriveRouteId, setUpdatingDriveRouteId] = useState<string | null>(
+    null
+  );
+  const [isSharingLink, setIsSharingLink] = useState(false);
 
   const waypointsLenRef = useRef(0);
   waypointsLenRef.current = waypoints.length;
@@ -213,6 +226,62 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
     );
     return () => unsubscribe();
   }, [fetchDriveRoutesWithToken]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/ai/status')
+      .then((resp) => (resp.ok ? resp.json() : { enabled: false }))
+      .then((payload: { enabled?: boolean }) => {
+        if (active) {
+          setAiEnabled(Boolean(payload?.enabled));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAiEnabled(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const shareToken = params.get('r');
+    if (!shareToken) return;
+
+    let cancelled = false;
+    void decodeShareRouteToken(shareToken).then((decoded) => {
+      if (cancelled) return;
+      if (!decoded) {
+        showToast('Shared route link is invalid or corrupted.');
+        return;
+      }
+      setImportedGpx(null);
+      setSelectedClimbIndex(null);
+      setHoveredPointIndex(null);
+      setRouteName(decoded.routeName);
+      setWaypoints(decoded.waypoints);
+      setConfig((prev) => ({
+        ...prev,
+        travelMode: decoded.travelMode,
+        loopToStart: decoded.loopToStart,
+      }));
+      setAutoFitNonce((n) => n + 1);
+      setActiveTab('builder');
+      showToast(
+        `Loaded shared route "${decoded.routeName}" (${decoded.waypoints.length} stops)`
+      );
+
+      const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanUrl);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showToast]);
 
   const handleGoogleSignIn = useCallback(async (): Promise<string | null> => {
     setIsSigningIn(true);
@@ -701,6 +770,223 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
     }
   }, [pendingDriveModal, showToast]);
 
+  const handleShareRoute = useCallback(async () => {
+    if (waypoints.length < 2 || isSharingLink) return;
+    setIsSharingLink(true);
+    try {
+      const token = await encodeShareRouteToken({
+        routeName,
+        waypoints,
+        travelMode: config.travelMode,
+        loopToStart: config.loopToStart,
+      });
+      const shareUrl = `${window.location.origin}${window.location.pathname}?r=${token}`;
+
+      let copied = false;
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(shareUrl);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+
+      if (!copied) {
+        try {
+          const textarea = document.createElement('textarea');
+          textarea.value = shareUrl;
+          textarea.setAttribute('readonly', '');
+          textarea.style.position = 'fixed';
+          textarea.style.opacity = '0';
+          document.body.appendChild(textarea);
+          textarea.select();
+          copied = document.execCommand('copy');
+          document.body.removeChild(textarea);
+        } catch {
+          copied = false;
+        }
+      }
+
+      if (copied) {
+        showToast('Shareable route link copied to clipboard.');
+      } else if (typeof navigator.share === 'function') {
+        await navigator.share({
+          title: routeName.trim() || 'VeloTrace Route',
+          url: shareUrl,
+        });
+        showToast('Route link shared.');
+      } else {
+        showToast('Unable to copy link automatically.');
+      }
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Unable to generate a shareable route link.'
+      );
+    } finally {
+      setIsSharingLink(false);
+    }
+  }, [
+    waypoints,
+    isSharingLink,
+    routeName,
+    config.travelMode,
+    config.loopToStart,
+    showToast,
+  ]);
+
+  const persistDriveJsonUpdate = useCallback(
+    async (nextRoute: SavedRoute, successToast?: string): Promise<SavedRoute | null> => {
+      let token = getAccessToken();
+      if (!token) {
+        token = await handleGoogleSignIn();
+        if (!token) return null;
+      }
+
+      const routeKey = nextRoute.driveFileId || nextRoute.id;
+      setUpdatingDriveRouteId(routeKey);
+      setDriveError(null);
+      try {
+        const updated = await updateDriveRouteJson({
+          token,
+          route: nextRoute,
+        });
+        setDriveRoutes((prev) =>
+          prev.map((item) =>
+            (item.driveFileId || item.id) === (updated.driveFileId || updated.id)
+              ? updated
+              : item
+          )
+        );
+        if (successToast) {
+          showToast(successToast);
+        }
+        return updated;
+      } catch (err: unknown) {
+        if (err instanceof DriveAuthExpiredError) {
+          setNeedsDriveAuth(true);
+          setDriveError(err.message);
+          showToast('Google Drive session expired. Please sign in again.');
+        } else {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'Failed to update route in Google Drive.';
+          setDriveError(msg);
+          showToast(msg);
+        }
+        return null;
+      } finally {
+        setUpdatingDriveRouteId(null);
+      }
+    },
+    [handleGoogleSignIn, showToast]
+  );
+
+  const handleToggleRouteCompleted = useCallback(
+    async (route: SavedRoute) => {
+      const nextCompleted = !route.completed;
+      const nextDate = nextCompleted
+        ? route.completedAt?.slice(0, 10) ||
+          new Date().toISOString().slice(0, 10)
+        : route.completedAt;
+      await persistDriveJsonUpdate(
+        {
+          ...route,
+          completed: nextCompleted,
+          completedAt: nextDate,
+        },
+        nextCompleted
+          ? `Marked "${route.name}" as completed.`
+          : `Moved "${route.name}" to planned.`
+      );
+    },
+    [persistDriveJsonUpdate]
+  );
+
+  const handleSaveRouteCompletionDetails = useCallback(
+    async (
+      route: SavedRoute,
+      patch: {
+        completed: boolean;
+        completedAt?: string;
+        completionNotes: string;
+      }
+    ) => {
+      await persistDriveJsonUpdate(
+        {
+          ...route,
+          completed: patch.completed,
+          completedAt: patch.completedAt,
+          completionNotes: patch.completionNotes,
+        },
+        `Saved notes for "${route.name}".`
+      );
+    },
+    [persistDriveJsonUpdate]
+  );
+
+  const handleAnalyzeSavedRoute = useCallback(
+    async (route: SavedRoute): Promise<string | null> => {
+      if (!aiEnabled) return 'AI route analysis is disabled.';
+      const routeKey = route.driveFileId || route.id;
+      setAnalyzingRouteId(routeKey);
+      try {
+        const directSegmentCount = route.waypoints
+          .slice(1)
+          .filter((wp) => wp.segmentMode === 'direct').length;
+
+        const resp = await fetch('/api/ai/analyze-route', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            routeName: route.name,
+            travelMode: route.config.travelMode,
+            loopToStart: route.config.loopToStart,
+            unitSystem: config.unitSystem,
+            distanceMeters: route.summary.distanceMeters,
+            elevationGainMeters: route.summary.elevationGainMeters,
+            elevationLossMeters: route.summary.elevationLossMeters,
+            minElevationMeters: route.summary.minElevationMeters,
+            maxElevationMeters: route.summary.maxElevationMeters,
+            maxGradePercent: route.summary.maxGradePercent,
+            avgGradePercent: route.summary.avgGradePercent,
+            waypointCount: route.waypoints.length,
+            directSegmentCount,
+            waypointLabels: route.waypoints.map((wp) => wp.label),
+          }),
+        });
+
+        const payload = (await resp.json().catch(() => ({}))) as {
+          analysis?: RouteAiAnalysis;
+          error?: string;
+        };
+
+        if (!resp.ok || !payload.analysis) {
+          return payload.error || 'Unable to analyze route right now.';
+        }
+
+        const saved = await persistDriveJsonUpdate(
+          {
+            ...route,
+            aiAnalysis: payload.analysis,
+          },
+          `Saved AI analysis for "${route.name}".`
+        );
+
+        return saved ? null : 'Analysis generated, but could not save to Drive.';
+      } catch {
+        return 'Unable to reach the AI analysis service.';
+      } finally {
+        setAnalyzingRouteId(null);
+      }
+    },
+    [aiEnabled, config.unitSystem, persistDriveJsonUpdate]
+  );
+
   const trackPoints = data?.trackPoints ?? [];
   const climbs = data?.climbs ?? [];
   const summary = data?.summary ?? null;
@@ -786,15 +1072,29 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
           })}
         </nav>
 
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={waypoints.length < 2 || isSharingLink}
+            onClick={() => void handleShareRoute()}
+            aria-label="Share route link"
+            title="Share route link"
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-medium text-topo-ink bg-topo-canvas hover:bg-topo-border/40 border border-topo-border disabled:opacity-45 rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Share</span>
+          </button>
+
           <button
             type="button"
             disabled={trackPoints.length < 2 || isLoading}
             onClick={() => setIsExportOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-trail-accent hover:bg-trail-accent-hover disabled:opacity-45 rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
+            aria-label="Export GPX"
+            title="Export GPX"
+            className="inline-flex items-center justify-center gap-2 px-2.5 sm:px-4 py-2 text-xs font-semibold text-white bg-trail-accent hover:bg-trail-accent-hover disabled:opacity-45 rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
           >
             <Download className="w-3.5 h-3.5" />
-            Export GPX
+            <span className="hidden sm:inline">Export GPX</span>
           </button>
         </div>
       </header>
@@ -892,6 +1192,12 @@ function WorkspaceShell({ quotaExceeded }: { quotaExceeded: boolean }) {
             setPendingDriveModal({ kind: 'delete', route })
           }
           onDeleteLocalLegacyRoute={handleDeleteLocalLegacyRoute}
+          aiEnabled={aiEnabled}
+          analyzingRouteId={analyzingRouteId}
+          updatingDriveRouteId={updatingDriveRouteId}
+          onToggleRouteCompleted={handleToggleRouteCompleted}
+          onSaveRouteCompletionDetails={handleSaveRouteCompletionDetails}
+          onAnalyzeSavedRoute={handleAnalyzeSavedRoute}
           currentSummary={summary}
           routeError={error}
           onRetryRoute={retry}

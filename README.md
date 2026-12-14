@@ -10,13 +10,15 @@ Cycling route builder and Google Maps-to-GPX converter with elevation profiling,
 - **Google Maps & GPX Import**: Paste full or shortened Google Maps route links (`maps.app.goo.gl`, `goo.gl`) or import existing `.gpx` files.
 - **Elevation Profile & Climb Detection**: Samples elevation via Google Elevation API with automatic fallback to Open-Meteo (Copernicus DEM), Open-Elevation, and OpenTopoData. Switch between **Raw DEM**, **Balanced**, and **Smooth** distance-weighted Gaussian smoothing.
 - **GPX 1.1 Export**: Export cleaned, elevation-enriched GPX files in Standard (~360 points) or High (~600 points) track density.
-- **Google Drive Sync**: Connects with the `drive.file` scope to store paired `.json` and `.gpx` route files in a `VeloTrace Routes` folder in Google Drive.
+- **Google Drive Sync & Completion Log**: Connects with the `drive.file` scope to store paired `.json` and `.gpx` route files in a `VeloTrace Routes` folder, with **All / Planned / Completed** filters, completion dates, and personal post-ride notes.
+- **Optional AI Route Analysis**: When `AI_API_KEY`, `AI_BASE_URL`, and `AI_MODEL` are all configured on the server, analyzes saved routes via an OpenAI-compatible endpoint (e.g., OpenRouter) and caches the briefing in Google Drive. Omitting any variable disables and hides all AI features.
+- **Shareable Route Links**: Encodes waypoints, `routed`/`direct` segment flags, travel mode, and loop settings into a compact `?r=` URL from the top navigation bar.
 - **Responsive & Adaptive UI**: Automatically follows system light/dark mode (`prefers-color-scheme`) while keeping map tiles clear, with a mobile-friendly slide-up elevation sheet.
 
 ## Tech Stack
 
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, `@vis.gl/react-google-maps`, `motion`, `lucide-react`
-- **Backend**: Node.js + Express (`server.ts`) for runtime config injection, Google Maps shortlink resolution, elevation fallback caching, and optional encrypted-cookie Drive OAuth sessions
+- **Backend**: Node.js + Express (`server.ts`) for runtime config injection, Google Maps shortlink resolution, elevation fallback caching, optional encrypted-cookie Drive OAuth sessions, and optional AI route analysis proxy
 - **Storage / Auth**: Google Drive API (`drive.file`), Firebase Auth popup fallback or server-side OAuth 2.0
 
 ## Environment Variables
@@ -29,6 +31,9 @@ Copy `.env.example` to `.env` and configure:
 | `DRIVE_OAUTH_CLIENT_ID` | No | OAuth 2.0 client ID for persistent server-side Google Drive sessions |
 | `DRIVE_OAUTH_CLIENT_SECRET` | No | OAuth 2.0 client secret matching `DRIVE_OAUTH_CLIENT_ID` |
 | `DRIVE_SESSION_KEY` | No | 32 random bytes, base64-encoded (`openssl rand -base64 32`) used to encrypt the Drive session cookie |
+| `AI_API_KEY` | No | API key for an OpenAI-compatible provider; must be set with `AI_BASE_URL` and `AI_MODEL` |
+| `AI_BASE_URL` | No | Base URL for an OpenAI-compatible `/chat/completions` endpoint; must be set with `AI_API_KEY` and `AI_MODEL` |
+| `AI_MODEL` | No | Model identifier sent to the AI provider; must be set with `AI_API_KEY` and `AI_BASE_URL` |
 
 If the optional `DRIVE_*` variables are omitted, Google Drive sign-in falls back to Firebase popup authentication using `firebase-applet-config.json`.
 
