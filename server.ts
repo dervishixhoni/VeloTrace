@@ -1093,7 +1093,7 @@ async function createServer() {
             {
               role: 'system',
               content:
-                'You are an experienced cycling route analyst. Given route telemetry, respond ONLY with valid JSON (no markdown fences if possible) matching this schema: {"difficulty":"Easy"|"Moderate"|"Challenging"|"Very Hard","summary":"2-3 concise sentences describing overall ride character, distance, and climbing load","terrainNotes":"1-2 sentences on gradient steepness, elevation spread, and any direct off-road trail segments","pacingTips":["2 to 4 short actionable riding tips"]}. Be factual, practical, and grounded strictly in the provided numbers.',
+                'You are an experienced cycling route analyst. Given route telemetry, respond ONLY with valid JSON (no markdown fences if possible) matching this schema: {"difficulty":"Easy"|"Moderate"|"Challenging"|"Very Hard","summary":"2-3 concise sentences describing overall ride character, distance, and climbing load","terrainNotes":"1-2 sentences on gradient steepness, elevation spread, and any direct off-road trail segments","pacingTips":["2 to 4 short actionable riding tips"]}. Be factual, practical, and grounded strictly in the provided numbers. Check whether direct off-road segments make up a significant part of the route, judging by how many of the segments between waypoints are direct; do not analyze them any further. If they are significant, make one of the pacingTips a reminder to check the weather and rainfall in the days before the ride, because recent rain can leave those sections muddy.',
             },
             {
               role: 'user',
