@@ -47,9 +47,24 @@ async function compressDeflateRaw(bytes: Uint8Array): Promise<Uint8Array | null>
     const writer = stream.writable.getWriter();
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
-    await writer.write(copy);
-    await writer.close();
-    const buffer = await new Response(stream.readable).arrayBuffer();
+
+    const readPromise = new Response(stream.readable).arrayBuffer();
+    const writePromise = writer.write(copy).then(() => writer.close());
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 1500);
+    });
+
+    const buffer = await Promise.race([
+      Promise.all([readPromise, writePromise]).then(([buf]) => buf),
+      timeoutPromise,
+    ]);
+    if (timer !== undefined) clearTimeout(timer);
+    if (!buffer) {
+      void writer.abort().catch(() => undefined);
+      return null;
+    }
     return new Uint8Array(buffer);
   } catch {
     return null;

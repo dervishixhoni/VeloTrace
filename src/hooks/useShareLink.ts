@@ -64,8 +64,14 @@ export function useShareLink({
       let copied = false;
       if (navigator.clipboard?.writeText) {
         try {
-          await navigator.clipboard.writeText(shareUrl);
-          copied = true;
+          await Promise.race([
+            navigator.clipboard.writeText(shareUrl).then(() => {
+              copied = true;
+            }),
+            new Promise<void>((_, reject) => {
+              window.setTimeout(() => reject(new Error('Clipboard timeout')), 1200);
+            }),
+          ]);
         } catch {
           copied = false;
         }
@@ -90,6 +96,7 @@ export function useShareLink({
       if (copied) {
         showToast('Shareable route link copied to clipboard.');
       } else if (typeof navigator.share === 'function') {
+        setIsSharingLink(false);
         await navigator.share({
           title: routeName.trim() || 'VeloTrace Route',
           url: shareUrl,

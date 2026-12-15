@@ -651,7 +651,9 @@ export function useRouteAndElevation(
   }, [routesLib, requestKey, effectiveWaypoints.length, importedGpx]);
 
   const data = useMemo<RouteComputationResult | null>(() => {
-    if (!rawData) return null;
+    if (!rawData || (!importedGpx && effectiveWaypoints.length < 2)) {
+      return null;
+    }
     const trackPoints = applySmoothingToTrack(
       rawData.baseTrack,
       config.elevationSmoothing
@@ -669,7 +671,7 @@ export function useRouteAndElevation(
       viewport: rawData.viewport,
       routeKey: rawData.routeKey,
     };
-  }, [rawData, config.elevationSmoothing]);
+  }, [rawData, importedGpx, effectiveWaypoints.length, config.elevationSmoothing]);
 
   const retry = useCallback(() => {
     lastFetchedKeyRef.current = null;
